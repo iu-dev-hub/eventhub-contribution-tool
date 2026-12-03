@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -58,7 +58,7 @@ def parse_period(text: str) -> Period:
 class ItemCount:
     met: int = 0
     not_met: int = 0
-    example: tuple[Evidence, str] | None = None  # a contribution that did not meet it
+    examples: list[tuple[Evidence, str]] = field(default_factory=list)  # not met, with text
 
     @property
     def answered(self) -> int:
@@ -92,6 +92,8 @@ def tally(pairs: Iterable[tuple[Evidence, Assessment]]) -> Tally:
                 count.met += 1
             elif result.answer == NOT_MET:
                 count.not_met += 1
+                if not assessment.empty:
+                    count.examples.append((evidence, result.note))
                 if count.example is None and not assessment.empty:
                     count.example = (evidence, result.note)
             elif result.answer == UNCERTAIN:
@@ -182,6 +184,7 @@ def _gaps(total: Tally, cards: Mapping[str, Card]) -> list[str]:
     lines = ["## Geliştirebileceğin noktalar", ""]
     if not gaps:
         return lines + ["Belirgin bir eksik bulunmadı.", ""]
+    used: set[str] = set()  # show a different contribution for each gap when possible
     for _, _, (kind, item_id) in gaps:
         count = total.items[(kind, item_id)]
         item = _item(cards, kind, item_id)
@@ -192,8 +195,10 @@ def _gaps(total: Tally, cards: Mapping[str, Card]) -> list[str]:
             f"- **Karşılanma:** {count.met}/{count.answered} katkı",
             f"- **Öneri:** {item.tip}{industry}",
         ]
-        if count.example:
-            evidence, note = count.example
+        if count.examples:
+            fresh = [x for x in count.examples if x[0].item_id not in used]
+            evidence, note = (fresh or count.examples)[0]
+            used.add(evidence.item_id)
             lines.append(f"- **Örnek:** [{evidence.title}]({evidence.url}): {short_note(note)}")
         lines.append("")
     return lines

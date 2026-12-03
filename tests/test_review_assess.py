@@ -148,7 +148,12 @@ def test_empty_text_meets_nothing_without_asking_the_model(text):
     result = assess(review(text=text), CARD, model, "m")
     assert model.calls == []
     assert result.empty
-    assert {r.answer for r in result.results} == {NOT_MET}
+    # An approval without a comment states no problem: "not applicable" where allowed
+    assert [(r.item_id, r.answer) for r in result.results] == [
+        ("review.finding", NOT_MET),
+        ("review.prefix", NOT_MET),
+        ("review.question", NOT_APPLICABLE),
+    ]
 
 
 # The prompt: expectations first, the contribution as data

@@ -111,7 +111,7 @@ def load_labels(path: str | Path, cards: Mapping[str, Card]) -> dict[tuple[str, 
             card = cards.get(row.get("kind", ""))
             item = next((i for i in card.items if i.id == row.get("item")), None) if card else None
             if item is None:
-                raise LabelError(f"Line {line}: unknown item '{row.get('item')}'")
+                continue  # the item was removed from its card after the sheet was written
             answer = LABELS.get(raw)
             if answer is None:
                 raise LabelError(f"Line {line}: '{raw}' is not a label; use e, h or u")

@@ -128,9 +128,13 @@ def assess(evidence: Evidence, card: Card, ask: Ask, model: str) -> Assessment:
         "model": model,
     }
 
-    # An empty text meets nothing; the model is not asked to guess
+    # An empty text meets nothing; the model is not asked to guess. Items that allow
+    # "not applicable" are not applicable: an approval without a comment states no problem.
     if not evidence.text.strip():
-        results = tuple(ItemResult(item.id, NOT_MET, "Metin yok.") for item in card.items)
+        results = tuple(
+            ItemResult(item.id, NOT_APPLICABLE if item.not_applicable else NOT_MET, "Metin yok.")
+            for item in card.items
+        )
         return Assessment(results=results, suspicious=False, empty=True, **common)
 
     answer = ask(SYSTEM_PROMPT, build_prompt(evidence, card), response_schema(card))

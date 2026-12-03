@@ -129,3 +129,10 @@ def test_turkish_notes_are_kept_readable(cache):
     assess_cached(review(), CARD, CountingModel(), "m", cache)
     (path,) = cache.folder.glob("*.json")
     assert "gerekçeli" in path.read_text(encoding="utf-8")
+
+
+def test_empty_texts_are_answered_in_code_and_not_saved(cache):
+    model = CountingModel()
+    assess_cached(review(text="  "), CARD, model, "m", cache)
+    assert model.calls == 0
+    assert not cache.folder.exists()
