@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 from pathlib import Path
 
 from contribution_tool.cards import load_cards
 from contribution_tool.cli import add_source_arguments, check_dates, collect
-from contribution_tool.matching import match_students
+from contribution_tool.matching import match_students, normalize_name
 from contribution_tool.review.agreement import (
     CANDIDATES,
     DEFAULT_DISAGREEMENTS,
@@ -30,6 +31,13 @@ from contribution_tool.review.calibration import (
     write_label_sheet,
 )
 from contribution_tool.review.llm import ollama
+from contribution_tool.review.mail import (
+    SENT_LOG,
+    load_mail_config,
+    mail_config_file,
+    plan_mail,
+    send_all,
+)
 from contribution_tool.review.report import (
     DEFAULT_REPORT_DIR,
     SUMMARY_FILE,
@@ -116,10 +124,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--out", type=Path, default=DEFAULT_REPORT_DIR, help=f"default: {DEFAULT_REPORT_DIR}"
     )
 
+    send = commands.add_parser("send", help="e-mail each student their own report")
+    send.add_argument("--students", required=True, type=Path, help="student list CSV")
+    send.add_argument(
+        "--reports", type=Path, default=DEFAULT_REPORT_DIR, help=f"default: {DEFAULT_REPORT_DIR}"
+    )
+    send.add_argument("--domain", help="use only addresses at this domain, e.g. igdir.edu.tr")
+    send.add_argument("--only", action="append", help="only this student (full name; repeat)")
+    send.add_argument("--test-to", help="send the first report to this address instead")
+    send.add_argument("--send", action="store_true", help="really send (default: only show)")
+
     args = parser.parse_args(argv)
     if args.command in ("sheet", "assess", "report"):
         check_dates(commands.choices[args.command], args)
-    elif not 0 < args.threshold <= 1:
+    elif args.command == "calibrate" and not 0 < args.threshold <= 1:
         calibrate.error("--threshold must be between 0 and 1, e.g. 0.8")
     return args
 
@@ -133,6 +151,8 @@ def main(argv: list[str] | None = None) -> int:
             _assess(args)
         elif args.command == "report":
             _report(args)
+        elif args.command == "send":
+            _send(args)
         else:
             _calibrate(args)
     except (ValueError, RuntimeError, OSError) as error:
@@ -220,6 +240,32 @@ def _report(args: argparse.Namespace) -> None:
         matches, evidence, assessments, cards, args.period, method, agreement, args.out
     )
     print(f"Saved {len(written)} student reports and {SUMMARY_FILE} in {args.out}", file=sys.stderr)
+
+
+def _send(args: argparse.Namespace) -> None:
+    """Show who gets which report; send only with --send (or --test-to)."""
+    students = load_students(args.students)
+    if args.only:
+        wanted = {normalize_name(name) for name in args.only}
+        students = [s for s in students if normalize_name(s.name) in wanted]
+    plan, problems = plan_mail(students, args.reports, args.domain)
+    for outgoing in plan:
+        print(f"  {outgoing.name} -> {outgoing.to}  ({outgoing.path.name})", file=sys.stderr)
+    for problem in problems:
+        print(f"  skipped: {problem}", file=sys.stderr)
+    if args.test_to:
+        plan = plan[:1]
+    elif not args.send:
+        print(f"{len(plan)} report(s) ready. Nothing sent: add --send.", file=sys.stderr)
+        return
+    if not plan:
+        raise ValueError("No report to send")
+    config = load_mail_config(mail_config_file())
+    password = getpass.getpass(f"SMTP password for {config.username}: ")
+    log = None if args.test_to else args.reports / SENT_LOG
+    sent, skipped = send_all(plan, config, password, log, test_to=args.test_to)
+    target = f" to {args.test_to}" if args.test_to else ""
+    print(f"Sent {len(sent)}{target}; {len(skipped)} unchanged, not sent again", file=sys.stderr)
 
 
 def _progress(text: str) -> None:

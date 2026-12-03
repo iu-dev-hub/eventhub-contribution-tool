@@ -201,6 +201,11 @@ sayılır; öğrencinin oranlarına girmez, öğretim üyesine gösterilir. Mode
 bütün katkılar üzerinde çalıştırılır ve cevapları saklanır; oylama saklanan cevaplardan
 yapılır.
 
+**REQ-7.12** Raporlar, öğrenci listesindeki e-posta adresine yalnızca o öğrencinin
+dosyası olacak biçimde gönderilebilir. `--send` verilmeden hiçbir şey gönderilmez; önce
+tek bir rapor öğretim üyesinin adresine deneme olarak gönderilebilir. Değişmeyen bir
+rapor ikinci kez gönderilmez. SMTP parolası saklanmaz.
+
 ## Kapsam dışı (v1)
 
 - **Ağırlıkların Excel'de değiştirilmesi** (eski REQ-3.1). Excel formülleri karmaşık ve
