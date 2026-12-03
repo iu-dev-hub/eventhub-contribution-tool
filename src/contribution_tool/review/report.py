@@ -94,8 +94,6 @@ def tally(pairs: Iterable[tuple[Evidence, Assessment]]) -> Tally:
                 count.not_met += 1
                 if not assessment.empty:
                     count.examples.append((evidence, result.note))
-                if count.example is None and not assessment.empty:
-                    count.example = (evidence, result.note)
             elif result.answer == UNCERTAIN:
                 uncertain += 1
     return Tally(items, uncertain, empty, kinds)
