@@ -23,8 +23,10 @@ from contribution_tool.review.assess import (
 )
 from contribution_tool.review.report import (
     SUMMARY_FILE,
+    ItemCount,
     Period,
     contributions_of,
+    how_often,
     parse_period,
     report_file_name,
     short_note,
@@ -169,7 +171,7 @@ def test_github_work_is_found_by_github_account_and_taiga_work_by_taiga_account(
 def test_gaps_show_the_cards_tip_and_an_example():
     text = report([(pr(1), assessed(pr(1), NOT_MET, NOT_MET, NOT_APPLICABLE))])
     assert "### Pull request: TG numarası var mı?" in text
-    assert "**Karşılanma:** 0/1 katkı" in text
+    assert "**Durum:** 1 katkının hiçbirinde karşılanmadı" in text
     assert "**Öneri:** Başlığa TG-42 yazın." in text
     assert "Nedenini yazın. *(sektör uygulaması)*" in text
     assert "[PR #1](https://example.org/pull/1): pr.tg notu" in text
@@ -187,7 +189,7 @@ def test_strengths_need_at_least_two_contributions():
     one = report([(pr(1), assessed(pr(1), MET, MET, MET))])
     two = report([(p, assessed(p, MET, NOT_MET, MET)) for p in (pr(1), pr(2))])
     assert "Güçlü yönlerin" not in one
-    assert "- Pull request: TG numarası var mı? (2/2)" in two
+    assert "- Pull request: TG numarası var mı? (2 katkının hepsinde karşılandı)" in two
 
 
 def test_progress_compares_the_same_items_in_each_period():
@@ -236,6 +238,18 @@ def test_short_note_keeps_the_first_sentence_and_at_most_200_characters():
 def test_questions_are_shown_without_the_note_for_the_model():
     text = report([(pr(1), assessed(pr(1), MET, MET, NOT_MET))])
     assert "### Pull request: Test sonucu var mı?\n" in text
+
+
+@pytest.mark.parametrize(
+    ("met", "not_met", "words"),
+    [
+        (0, 9, "9 katkının hiçbirinde karşılanmadı"),
+        (2, 3, "5 katkının 2 tanesinde karşılandı"),
+        (4, 0, "4 katkının hepsinde karşılandı"),
+    ],
+)
+def test_how_often_is_said_in_words(met, not_met, words):
+    assert how_often(ItemCount(met, not_met)) == words
 
 
 def test_file_name_has_no_turkish_letters_or_spaces():

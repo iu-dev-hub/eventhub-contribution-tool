@@ -115,6 +115,15 @@ def question(item: CardItem) -> str:
     return re.sub(r"\s*\([^()]*uygulanamaz\.?\)\s*$", "", item.question)
 
 
+def how_often(count: ItemCount) -> str:
+    """'5 katkının 2 tanesinde karşılandı', in words a student understands at once."""
+    if count.met == 0:
+        return f"{count.answered} katkının hiçbirinde karşılanmadı"
+    if count.met == count.answered:
+        return f"{count.answered} katkının hepsinde karşılandı"
+    return f"{count.answered} katkının {count.met} tanesinde karşılandı"
+
+
 def short_note(note: str) -> str:
     """The first sentence, at most MAX_NOTE characters: notes come from the model."""
     first = note.strip().split(". ")[0].rstrip(".")
@@ -190,7 +199,7 @@ def _gaps(total: Tally, cards: Mapping[str, Card]) -> list[str]:
         lines += [
             f"### {cards[kind].title}: {question(item)}",
             "",
-            f"- **Karşılanma:** {count.met}/{count.answered} katkı",
+            f"- **Durum:** {how_often(count)}",
             f"- **Öneri:** {item.tip}{industry}",
         ]
         if count.examples:
@@ -213,7 +222,7 @@ def _strengths(total: Tally, cards: Mapping[str, Card]) -> list[str]:
     lines = ["## Güçlü yönlerin", ""]
     for kind, item_id, count in strong:
         item = _item(cards, kind, item_id)
-        lines.append(f"- {cards[kind].title}: {question(item)} ({count.met}/{count.answered})")
+        lines.append(f"- {cards[kind].title}: {question(item)} ({how_often(count)})")
     return lines + [""]
 
 
