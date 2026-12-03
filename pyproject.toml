@@ -11,6 +11,7 @@ license = { text = "MIT" }
 authors = [{ name = "Hakan Duman" }]
 requires-python = ">=3.12"
 dependencies = [
+    "markdown>=3.5",
     "openpyxl>=3.1",
 ]
 

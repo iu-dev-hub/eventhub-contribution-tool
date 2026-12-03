@@ -98,6 +98,21 @@ def test_message_holds_the_report_as_text_and_attachment(reports):
     assert attachment.get_filename() == "test-ogrenci-bir.md"
 
 
+def test_html_version_is_for_mail_programs_without_markdown(reports):
+    (reports / "test-ogrenci-bir.md").write_text(
+        "# Rapor Bir\n\n- **Öneri:** [PR <b>#1</b>](https://example.org/pull/1)\n\n"
+        "| Madde | D1 |\n|---|---|\n| TG | 1/1 |\n",
+        encoding="utf-8",
+    )
+    plan, _ = plan_mail(STUDENTS[:1], reports)
+    html_part = build_message(plan[0], CONFIG).get_body(("html",)).get_content()
+    assert "<h1>Rapor Bir</h1>" in html_part
+    assert "<strong>Öneri:</strong>" in html_part
+    assert '<a href="https://example.org/pull/1">' in html_part
+    assert "<table>" in html_part
+    assert "&lt;b&gt;#1&lt;/b&gt;" in html_part  # HTML from a student's title is not run
+
+
 # Sending
 
 

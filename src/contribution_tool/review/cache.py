@@ -65,7 +65,13 @@ class Cache:
 
 
 def assess_cached(evidence: Evidence, card: Card, ask: Ask, model: str, cache: Cache) -> Assessment:
-    """Use the saved assessment if nothing changed; otherwise ask the model and save."""
+    """Use the saved assessment if nothing changed; otherwise ask the model and save.
+
+    Empty texts are not saved: they are answered in code, instantly, so a change in that
+    code applies at once.
+    """
+    if not evidence.text.strip():
+        return assess(evidence, card, ask, model)
     saved = cache.get(evidence, card, model)
     if saved is not None:
         cache.hits += 1

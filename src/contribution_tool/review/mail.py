@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import html
 import smtplib
 import ssl
 import time
@@ -20,6 +21,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
+
+import markdown
 
 from contribution_tool.github_api import default_token_file
 from contribution_tool.review.report import report_file_name
@@ -103,14 +106,30 @@ def plan_mail(
     return plan, problems
 
 
+STYLE = (
+    "body{font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.5}"
+    "table{border-collapse:collapse}th,td{border:1px solid #999;padding:4px 8px}"
+)
+
+
+def to_html(text: str) -> str:
+    """Markdown to HTML for mail programs such as Outlook, which show Markdown as plain text.
+
+    Titles and notes come from students' work, so any HTML in them is shown as text.
+    """
+    body = markdown.markdown(html.escape(text, quote=False), extensions=["tables"])
+    return f"<html><head><style>{STYLE}</style></head><body>{body}</body></html>"
+
+
 def build_message(outgoing: Outgoing, config: MailConfig, to: str | None = None) -> EmailMessage:
-    """The report as the message text and as a Markdown attachment."""
+    """The report as plain text and HTML (the mail program picks one), and as an attachment."""
     report = outgoing.path.read_text(encoding="utf-8")
     message = EmailMessage()
     message["From"] = config.sender
     message["To"] = to or outgoing.to
     message["Subject"] = config.subject
     message.set_content(INTRO + report)
+    message.add_alternative(to_html(INTRO + report), subtype="html")
     message.add_attachment(
         report.encode("utf-8"),
         maintype="text",

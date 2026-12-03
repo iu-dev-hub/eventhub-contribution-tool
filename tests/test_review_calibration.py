@@ -4,6 +4,7 @@ Made-up contributions only; every file goes to a temporary folder.
 """
 
 import csv
+import dataclasses
 
 import pytest
 
@@ -130,6 +131,17 @@ def test_labels_are_read_in_short_or_long_form(tmp_path):
         ("github:review:1", "review.question"): NOT_APPLICABLE,
         ("github:review:2", "review.finding"): NOT_MET,
     }
+
+
+def test_labels_of_items_removed_from_the_card_are_skipped(tmp_path):
+    path = write_label_sheet([contribution(1)], CARDS, tmp_path / "l.csv")
+    write_labels(path, ["e", "u"])
+    smaller = {
+        "code_review": dataclasses.replace(
+            CARDS["code_review"], items=CARDS["code_review"].items[:1]
+        )
+    }
+    assert load_labels(path, smaller) == {("github:review:1", "review.finding"): MET}
 
 
 @pytest.mark.parametrize(
