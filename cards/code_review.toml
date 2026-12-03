@@ -34,6 +34,7 @@ tip = "Sorunu söyledikten sonra bir öneri ekle; GitHub'daki 'Add a suggestion'
 
 [[items]]
 id = "review.about_code"
-question = "Eleştiri kişiye değil, koda ve davranışa mı yönelik?"
+question = "Eleştiri kişiye değil, koda ve davranışa mı yönelik? (İncelemede hiç eleştiri yoksa uygulanamaz.)"
+not_applicable = true
 source = "eventhub CONTRIBUTING.md §5; docs/guides/communication.md §5"
 tip = "'Sen…' yerine 'Bu fonksiyon…' diye yaz. Koda yapılan eleştiri kabul görür, kişiye yapılan savunmaya iter."
