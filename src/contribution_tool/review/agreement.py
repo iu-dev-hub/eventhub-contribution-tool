@@ -188,19 +188,46 @@ def calibrated(models: Sequence[str], path: str | Path = DEFAULT_RESULTS) -> tup
 
     One model: that model must have passed. Several models: their vote must have passed.
     """
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise ValueError(
-            f"No calibration results in {path}: run 'contribution-review calibrate --vote' first"
-        ) from None
+    data = _read_results(path)
     entries = data.get("models", {})
     for name, entry in entries.items():
-        voters = name.removeprefix("vote:").split("+") if name.startswith("vote:") else [name]
-        if set(voters) == set(models) and len(voters) == len(models) and entry.get("passed"):
-            return name, float(entry["rate"])
+        if set(_models_of(name)) == set(models) and len(_models_of(name)) == len(models):
+            if entry.get("passed"):
+                return name, float(entry["rate"])
     method = models[0] if len(models) == 1 else "the vote of " + ", ".join(models)
     raise ValueError(
         f"{method} has not passed calibration (threshold {data.get('threshold')}), "
         "so no reports are made (REQ-7.10)"
     )
+
+
+def best_method(path: str | Path = DEFAULT_RESULTS) -> tuple[list[str], str, float]:
+    """The models to use for grades: a vote that passed, else the best model (REQ-8.8).
+
+    Returns the models, the method's name and its agreement rate.
+    """
+    data = _read_results(path)
+    passed = {n: e for n, e in data.get("models", {}).items() if e.get("passed")}
+    votes = {n: e for n, e in passed.items() if n.startswith("vote:")}
+    pool = votes or passed
+    if not pool:
+        raise ValueError(
+            f"No model has passed calibration (threshold {data.get('threshold')}), "
+            "so no grades are made (REQ-8.8)"
+        )
+    name = max(pool, key=lambda n: (float(pool[n]["rate"]), n))
+    return _models_of(name), name, float(pool[name]["rate"])
+
+
+def _models_of(name: str) -> list[str]:
+    """'vote:a+b+c' -> [a, b, c]; a single model's name -> [name]."""
+    return name.removeprefix("vote:").split("+") if name.startswith("vote:") else [name]
+
+
+def _read_results(path: str | Path) -> dict:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError(
+            f"No calibration results in {path}: run 'contribution-review calibrate --vote' first"
+        ) from None

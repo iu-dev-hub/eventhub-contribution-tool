@@ -192,11 +192,26 @@ contribution-review grade --students data/ogrenciler.csv --taiga-online \
 ```
 
 Everything is downloaded once and counted per period, each with its own role column.
+Each period gets a quantitative grade (as above) and a qualitative grade: how often the
+card items were met, compared with the role median. The local models must have passed
+calibration first; the vote is used if it passed, otherwise the best single model, and
+the settings sheet says which. New contributions are sent to the models, saved answers
+are reused.
+
+`--policy` decides how the grades are combined (default `fair`):
+
+| | `strict` | `fair` | `lenient` |
+|---|---|---|---|
+| Role target | median × 1.2 | median × 1.0 | median × 0.8 |
+| Quantitative / qualitative | 50 / 50 | 60 / 40 | 70 / 30 |
+| Items the models did not agree on | not met | left out | left out |
+| Periods | equal weight | equal weight | best period 60% |
+
 The first sheet of `data/proje-notlari.xlsx` ("Genel") shows each student's period
-grades and the project grade: the mean of the period grades plus the adjustment. The
-details of each period, warnings and settings are on the following sheets. Use
-`--period D2` to grade one period only. A student is linked to accounts with the data of
-the whole term, so a period without any work gives 0, not "not matched".
+grades and the project grade with the adjustment. Quantitative, guidance and
+qualitative details of each period, warnings and settings are on the following sheets.
+Use `--period D2` to grade one period only. A student is linked to accounts with the
+data of the whole term, so a period without any work gives 0, not "not matched".
 
 ### Reading the warnings
 

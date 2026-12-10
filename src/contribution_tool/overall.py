@@ -1,66 +1,76 @@
-"""Overall project grade across the role periods (REQ-8.2, REQ-8.7, REQ-8.9).
+"""Overall project grade across the role periods (REQ-8.2, REQ-8.3, REQ-8.6 to REQ-8.9).
 
-Each period is graded on its own, with its own dates and role column, as in REQ-3. The
-project grade is the mean of the period grades; adjustments apply to the project grade
-only. This version uses the quantitative grades; the qualitative grade and the policies
-(REQ-8.3 to REQ-8.6) come next.
+Each period is graded on its own, with its own dates and role column: a quantitative
+grade as in REQ-3 and a qualitative grade from the card items (REQ-8.3). The policy
+weighs the two into a period grade and combines the period grades into the project
+grade. Adjustments apply to the project grade only.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal
 
 from contribution_tool.adjustments import Adjustment
 from contribution_tool.matching import normalize_name
 from contribution_tool.periods import RolePeriod
-from contribution_tool.report import Report, collect_adjustments
+from contribution_tool.policy import DEFAULT_POLICY, POLICIES, Policy
+from contribution_tool.report import Report, StudentResult, collect_adjustments
+from contribution_tool.review.quality import QualityResult
 
 
 @dataclass(frozen=True)
 class PeriodResult:
     period: RolePeriod
-    report: Report
+    report: Report  # quantitative
+    quality: Mapping[str, QualityResult]  # student name -> qualitative
 
 
 @dataclass(frozen=True)
 class OverallRow:
     name: str
     roles: tuple[str, ...]  # one per period, in period order
-    grades: tuple[int | None, ...]  # None: not matched to any account
-    mean: int | None
+    grades: tuple[int | None, ...]  # period grades; None: not matched to any account
+    calculated: int | None  # the period grades combined, before the adjustment
     adjustment: int = 0
     reasons: tuple[str, ...] = ()
     warned: bool = False  # the student has a warning in at least one period
 
     @property
     def unmatched(self) -> bool:
-        return self.mean is None
+        return self.calculated is None
 
     @property
     def final(self) -> int | None:
         """Project grade after the adjustment, kept between 0 and 100 (REQ-8.7)."""
-        if self.mean is None:
+        if self.calculated is None:
             return None
-        return max(0, min(100, self.mean + self.adjustment))
+        return max(0, min(100, self.calculated + self.adjustment))
 
 
 @dataclass(frozen=True)
 class Overall:
     periods: list[PeriodResult]
     rows: list[OverallRow]
-    factor: float
+    policy: Policy
+    method: str  # which model(s) gave the qualitative answers (REQ-8.8)
 
 
-def mean_grade(grades: Sequence[int]) -> int:
-    """Mean of the period grades, rounded half up like the grades themselves."""
-    total = Decimal(sum(grades)) / Decimal(len(grades))
-    return int(total.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+def period_grade(
+    result: StudentResult | None, quality: QualityResult | None, policy: Policy
+) -> int | None:
+    """Quantitative and qualitative grade of one period, weighted by the policy."""
+    if result is None or result.grade is None:
+        return None
+    quality_grade = quality.grade if quality and quality.grade is not None else 0
+    return policy.period_grade(result.grade, quality_grade)
 
 
 def combine(
-    periods: Sequence[PeriodResult], adjustments: Iterable[Adjustment] = (), factor: float = 1.0
+    periods: Sequence[PeriodResult],
+    adjustments: Iterable[Adjustment] = (),
+    policy: Policy = POLICIES[DEFAULT_POLICY],
+    method: str = "",
 ) -> Overall:
     """One row per student, in the order of the student list."""
     if not periods:
@@ -73,14 +83,17 @@ def combine(
     for name in names:
         key = normalize_name(name)
         results = [index.get(key) for index in by_period]
-        grades = tuple(result.grade if result else None for result in results)
-        mean = None if any(g is None for g in grades) else mean_grade(grades)
+        grades = tuple(
+            period_grade(result, p.quality.get(name), policy)
+            for result, p in zip(results, periods, strict=True)
+        )
+        calculated = None if any(g is None for g in grades) else policy.project_grade(grades)
         rows.append(
             OverallRow(
                 name=name,
                 roles=tuple(result.role if result else "" for result in results),
                 grades=grades,
-                mean=mean,
+                calculated=calculated,
                 adjustment=points.get(key, 0),
                 reasons=tuple(reasons.get(key, [])),
                 warned=any(
@@ -88,7 +101,7 @@ def combine(
                 ),
             )
         )
-    return Overall(list(periods), rows, factor)
+    return Overall(list(periods), rows, policy, method)
 
 
 def format_overall(overall: Overall) -> str:
@@ -96,13 +109,16 @@ def format_overall(overall: Overall) -> str:
     names = [result.period.name for result in overall.periods]
     width = max([len("Student")] + [len(row.name) for row in overall.rows])
     header = f"{'Student':<{width}}" + "".join(f"  {name:>5}" for name in names)
-    lines = [header + f"  {'Mean':>5}  {'Adj':>4}  {'Final':>9}"]
+    lines = [header + f"  {'Calc':>5}  {'Adj':>4}  {'Final':>9}"]
     for row in overall.rows:
         grades = "".join(f"  {'-' if g is None else g:>5}" for g in row.grades)
-        mean = "-" if row.mean is None else row.mean
+        calculated = "-" if row.calculated is None else row.calculated
         adjustment = f"{row.adjustment:+d}" if row.adjustment else ""
         final = "UNMATCHED" if row.unmatched else row.final
-        lines.append(f"{row.name:<{width}}{grades}  {mean:>5}  {adjustment:>4}  {final:>9}")
+        lines.append(f"{row.name:<{width}}{grades}  {calculated:>5}  {adjustment:>4}  {final:>9}")
+    lines += ["", f"Policy: {overall.policy.name}. {overall.policy.describe()}"]
+    if overall.method:
+        lines.append(f"Qualitative answers: {overall.method}")
     warned = [row.name for row in overall.rows if row.warned]
     if warned:
         lines += ["", f"Students with warnings (see the Excel file): {', '.join(warned)}"]
