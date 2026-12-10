@@ -18,6 +18,7 @@ from contribution_tool.cli import (
 )
 from contribution_tool.excel import write_overall_excel
 from contribution_tool.matching import match_students, normalize_name
+from contribution_tool.outcome import build_context, data_notes, period_outcome
 from contribution_tool.overall import PeriodResult, combine, format_overall
 from contribution_tool.periods import load_periods, periods_file
 from contribution_tool.policy import DEFAULT_POLICY, POLICIES
@@ -315,6 +316,7 @@ def _grade(args: argparse.Namespace) -> None:
     assessments = _assessments(
         term_github.evidence + term_taiga.evidence, load_cards(), models, name
     )
+    team_data = _team_context(sources, student_lists[0], term_github, term_taiga)
     results = []
     for period, students in zip(periods, student_lists, strict=True):
         github, taiga = count_sources(sources, period.start, period.end)
@@ -323,10 +325,26 @@ def _grade(args: argparse.Namespace) -> None:
         )
         matches = match_students(students, term_github.users, term_github.emails, term_taiga.users)
         quality = quality_grades(matches, github.evidence + taiga.evidence, assessments, policy)
-        results.append(PeriodResult(period, report, quality))
-    overall = combine(results, adjustments, policy, _method_text(models, agreement))
+        outcome = period_outcome(team_data[0], period, matches, policy.factor)
+        results.append(PeriodResult(period, report, quality, outcome))
+    overall = combine(results, adjustments, policy, _method_text(models, agreement), team_data[1])
     print(format_overall(overall))
     print(f"Saved: {write_overall_excel(overall, args.excel)}", file=sys.stderr)
+
+
+def _team_context(sources, students, term_github, term_taiga):
+    """Team data for the role outcome grades (REQ-8.12) and its notes (REQ-8.16)."""
+    matches = match_students(students, term_github.users, term_github.emails, term_taiga.users)
+    stories, _, issues = sources.exports or ([], [], [])
+    context = build_context(
+        matches,
+        stories,
+        sources.story_histories,
+        issues,
+        sources.issue_histories,
+        sources.discussions,
+    )
+    return context, data_notes(context, matches)
 
 
 def _method_text(models: list[str], agreement: float) -> str:

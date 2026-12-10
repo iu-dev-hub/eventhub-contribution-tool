@@ -104,8 +104,9 @@ class Sources:
     pull_requests: list
     discussions: list
     exports: list[list[dict[str, str]]] | None = None
-    story_histories: list | None = None
-    other_histories: list | None = None
+    story_histories: list | None = None  # one per story row with an id, in row order
+    task_histories: list | None = None
+    issue_histories: list | None = None
 
 
 def collect(args: argparse.Namespace) -> tuple[GitHubData, TaigaData]:
@@ -120,14 +121,14 @@ def download(args: argparse.Namespace) -> Sources:
         exports = _load_taiga_exports(args.taiga)
     elif args.taiga_online:
         exports = load_exports_from_config(taiga_links_file())
-    story_histories = other_histories = None
+    histories = (None, None, None)
     if exports and not args.no_taiga_history:
-        story_histories, other_histories = _taiga_histories(*exports)
+        histories = _taiga_histories(*exports)
 
     send = graphql_request(get_token())
     pull_requests = fetch_pull_requests(args.repo, send)
     discussions = fetch_discussions(args.repo, send)
-    return Sources(pull_requests, discussions, exports, story_histories, other_histories)
+    return Sources(pull_requests, discussions, exports, *histories)
 
 
 def count_sources(
@@ -139,9 +140,8 @@ def count_sources(
         stories, tasks, issues = sources.exports
         taiga = collect_taiga(stories, tasks, issues, start, end)
         if sources.story_histories is not None:
-            history = collect_history(
-                sources.story_histories, sources.other_histories or [], start, end
-            )
+            others = (sources.task_histories or []) + (sources.issue_histories or [])
+            history = collect_history(sources.story_histories, others, start, end)
             taiga = merge_taiga(taiga, history)
     github = collect_github(sources.pull_requests, sources.discussions, start, end)
     return github, taiga
@@ -159,8 +159,8 @@ def _taiga_histories(
     stories: list[dict[str, str]],
     tasks: list[dict[str, str]],
     issues: list[dict[str, str]],
-) -> tuple[list, list]:
-    """Change histories for counting work (REQ-1.7 to REQ-1.10).
+) -> tuple[list, list, list]:
+    """Change histories of stories, tasks and issues (REQ-1.7 to REQ-1.10).
 
     Histories of unchanged items are read from the saved copy; Taiga is logged in to only
     when something must be downloaded.
@@ -170,13 +170,13 @@ def _taiga_histories(
     total = len(stories) + len(tasks) + len(issues)
     print(f"Downloading Taiga history for {total} items...", file=sys.stderr)
     story_histories = cached_histories("userstory", stories, cache, connect)
-    other_histories = cached_histories("task", tasks, cache, connect)
-    other_histories += cached_histories("issue", issues, cache, connect)
+    task_histories = cached_histories("task", tasks, cache, connect)
+    issue_histories = cached_histories("issue", issues, cache, connect)
     print(
         f"Taiga history: {cache.downloaded} downloaded, {cache.reused} from the saved copy",
         file=sys.stderr,
     )
-    return story_histories, other_histories
+    return story_histories, task_histories, issue_histories
 
 
 def format_report(report: Report) -> str:

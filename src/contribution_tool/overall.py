@@ -1,18 +1,20 @@
 """Overall project grade across the role periods (REQ-8.2, REQ-8.3, REQ-8.6 to REQ-8.9).
 
 Each period is graded on its own, with its own dates and role column: a quantitative
-grade as in REQ-3 and a qualitative grade from the card items (REQ-8.3). The policy
-weighs the two into a period grade and combines the period grades into the project
-grade. Adjustments apply to the project grade only.
+grade as in REQ-3, a qualitative grade from the card items (REQ-8.3) and, for roles with
+team metrics, an outcome grade (REQ-8.13). The policy weighs them into a period grade
+and combines the period grades into the project grade. Adjustments apply to the project
+grade only.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from contribution_tool.adjustments import Adjustment
 from contribution_tool.matching import normalize_name
+from contribution_tool.outcome import PeriodOutcome
 from contribution_tool.periods import RolePeriod
 from contribution_tool.policy import DEFAULT_POLICY, POLICIES, Policy
 from contribution_tool.report import Report, StudentResult, collect_adjustments
@@ -24,6 +26,7 @@ class PeriodResult:
     period: RolePeriod
     report: Report  # quantitative
     quality: Mapping[str, QualityResult]  # student name -> qualitative
+    outcome: PeriodOutcome = field(default_factory=PeriodOutcome)  # REQ-8.13
 
 
 @dataclass(frozen=True)
@@ -54,16 +57,20 @@ class Overall:
     rows: list[OverallRow]
     policy: Policy
     method: str  # which model(s) gave the qualitative answers (REQ-8.8)
+    data: list[tuple[str, str]] = field(default_factory=list)  # team data notes (REQ-8.16)
 
 
 def period_grade(
-    result: StudentResult | None, quality: QualityResult | None, policy: Policy
+    result: StudentResult | None,
+    quality: QualityResult | None,
+    policy: Policy,
+    outcome: int | None = None,
 ) -> int | None:
-    """Quantitative and qualitative grade of one period, weighted by the policy."""
+    """Quantitative, qualitative and outcome grade of one period, weighted by the policy."""
     if result is None or result.grade is None:
         return None
     quality_grade = quality.grade if quality and quality.grade is not None else 0
-    return policy.period_grade(result.grade, quality_grade)
+    return policy.period_grade(result.grade, quality_grade, outcome)
 
 
 def combine(
@@ -71,6 +78,7 @@ def combine(
     adjustments: Iterable[Adjustment] = (),
     policy: Policy = POLICIES[DEFAULT_POLICY],
     method: str = "",
+    data: Sequence[tuple[str, str]] = (),
 ) -> Overall:
     """One row per student, in the order of the student list."""
     if not periods:
@@ -84,7 +92,7 @@ def combine(
         key = normalize_name(name)
         results = [index.get(key) for index in by_period]
         grades = tuple(
-            period_grade(result, p.quality.get(name), policy)
+            period_grade(result, p.quality.get(name), policy, p.outcome.students.get(name))
             for result, p in zip(results, periods, strict=True)
         )
         calculated = None if any(g is None for g in grades) else policy.project_grade(grades)
@@ -101,7 +109,7 @@ def combine(
                 ),
             )
         )
-    return Overall(list(periods), rows, policy, method)
+    return Overall(list(periods), rows, policy, method, list(data))
 
 
 def format_overall(overall: Overall) -> str:

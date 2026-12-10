@@ -109,3 +109,18 @@ def test_unknown_role_column_stops_with_error(tmp_path):
 def test_role_is_empty_without_role_column(tmp_path):
     path = write_csv(tmp_path, "ad_soyad,eposta\nTest Öğrenci Bir,bir@example.org\n")
     assert load_students(path)[0].role == ""
+
+
+# REQ-8.11 — The team column is not an account
+
+
+def test_team_column_is_read_and_not_used_as_a_username(tmp_path):
+    path = write_csv(tmp_path, "ad_soyad,takim,github\nTest Öğrenci Bir, Events ,ogrencibir\n")
+    assert load_students(path) == [
+        Student(name="Test Öğrenci Bir", usernames=("ogrencibir",), team="events")
+    ]
+
+
+def test_without_a_team_column_the_team_is_empty(tmp_path):
+    path = write_csv(tmp_path, "ad_soyad,github\nTest Öğrenci Bir,ogrencibir\n")
+    assert load_students(path)[0].team == ""
