@@ -138,16 +138,28 @@ def student_report(
     method: str,
     agreement: float,
     today: date,
+    grade: str = "",
 ) -> str:
-    """The Markdown report of one student."""
+    """The Markdown report of one student; grade: the project grade section (REQ-8.10)."""
     total = tally(pairs)
+    if grade:
+        intro = (
+            "Bu rapor yalnızca sana aittir. Önce proje notunu ve nasıl hesaplandığını, "
+            "ardından katkılarına dair geri bildirimi bulacaksın. Katkıların, beklenti "
+            "kartlarındaki sorulara göre bilgisayarımızda çalışan dil modelleriyle "
+            "değerlendirildi."
+        )
+    else:
+        intro = (
+            "Bu rapor yalnızca sana aittir. Katkıların, beklenti kartlarındaki sorulara göre "
+            "bilgisayarımızda çalışan dil modelleriyle değerlendirildi. Bu bir not değil, "
+            "gelişimin için bir geri bildirimdir. Hatalı bulduğun bir değerlendirme olursa "
+            "bağlantısıyla birlikte öğretim üyesine bildir."
+        )
     lines = [
         f"# Katkı geri bildirimi: {name}",
         "",
-        "Bu rapor yalnızca sana aittir. Katkıların, beklenti kartlarındaki sorulara göre "
-        "bilgisayarımızda çalışan dil modelleriyle değerlendirildi. Bu bir not değil, "
-        "gelişimin için bir geri bildirimdir. Hatalı bulduğun bir değerlendirme olursa "
-        "bağlantısıyla birlikte öğretim üyesine bildir.",
+        intro,
         "",
         f"- **Tarih:** {today.isoformat()}",
         f"- **Yöntem:** {method} "
@@ -156,6 +168,8 @@ def student_report(
         f"({_kind_counts(total.kinds, cards)})",
         "",
     ]
+    if grade:
+        lines += [grade.rstrip(), "", "# Katkılarına dair geri bildirim", ""]
     if not pairs:
         lines += ["Bu dönemde değerlendirilecek bir katkın bulunamadı.", ""]
         return "\n".join(lines)
@@ -280,8 +294,12 @@ def write_reports(
     agreement: float,
     folder: str | Path = DEFAULT_REPORT_DIR,
     today: date | None = None,
+    grades: Mapping[str, str] | None = None,
 ) -> list[Path]:
-    """One file per matched student, plus the instructor's summary."""
+    """One file per matched student, plus the instructor's summary.
+
+    grades: student name -> project grade section (REQ-8.10), put before the feedback.
+    """
     today = today or date.today()
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -302,7 +320,16 @@ def write_reports(
         pairs = [(e, assessments[e.item_id]) for e in own]
         path = folder / report_file_name(match.student.name)
         path.write_text(
-            student_report(match.student.name, pairs, cards, periods, method, agreement, today),
+            student_report(
+                match.student.name,
+                pairs,
+                cards,
+                periods,
+                method,
+                agreement,
+                today,
+                (grades or {}).get(match.student.name, ""),
+            ),
             encoding="utf-8",
         )
         written.append(path)

@@ -13,6 +13,7 @@ from contribution_tool.guidance import LABELS, build_guidance
 from contribution_tool.outcome import METRICS as ROLE_METRICS
 from contribution_tool.overall import Overall, PeriodResult
 from contribution_tool.report import Report
+from contribution_tool.review.signals import warning_lines
 from contribution_tool.scoring import METRICS
 
 UNMATCHED = "UNMATCHED"
@@ -55,6 +56,11 @@ def write_overall_excel(overall: Overall, path: str | Path) -> Path:
         if result.outcome.teams:
             _outcome_sheet(workbook.create_sheet(f"{period.name} sonuç"), result)
     warnings = [(r.period.name, w) for r in overall.periods for w in r.report.warnings]
+    warnings += [
+        (r.period.name, line)
+        for r in overall.periods
+        for line in warning_lines(r.period.name, r.signals)
+    ]
     _table_sheet(workbook.create_sheet("Uyarılar"), ["Dönem", "Uyarı"], warnings)
     unlinked = [(r.period.name, a) for r in overall.periods for a in r.report.unlinked]
     _table_sheet(workbook.create_sheet("Bağlanmayan hesaplar"), ["Dönem", "Hesap"], unlinked)

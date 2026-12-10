@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import sys
+from datetime import date
 from pathlib import Path
 
 from contribution_tool.adjustments import load_adjustments
@@ -44,6 +45,7 @@ from contribution_tool.review.calibration import (
     load_labels,
     write_label_sheet,
 )
+from contribution_tool.review.grade_section import grade_section
 from contribution_tool.review.llm import ollama
 from contribution_tool.review.mail import (
     SENT_LOG,
@@ -56,9 +58,11 @@ from contribution_tool.review.quality import quality_grades
 from contribution_tool.review.report import (
     DEFAULT_REPORT_DIR,
     SUMMARY_FILE,
+    Period,
     parse_period,
     write_reports,
 )
+from contribution_tool.review.signals import period_signals
 from contribution_tool.review.vote import VOTERS, Judge, majority, run_models
 from contribution_tool.snapshot import snapshots
 from contribution_tool.students import load_students
@@ -167,6 +171,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"strict, fair or lenient (default {DEFAULT_POLICY}); see docs/requirements.md",
     )
     grade.add_argument("--adjustments", type=Path, help="instructor adjustments CSV")
+    grade.add_argument(
+        "--reports",
+        type=Path,
+        help=f"also write each student's report with the grade section, e.g. {DEFAULT_REPORT_DIR}",
+    )
+    grade.add_argument(
+        "--appeal-until",
+        type=date.fromisoformat,
+        help="last day for an appeal, written in the reports (YYYY-MM-DD)",
+    )
     grade.add_argument(
         "--eventhub",
         type=Path,
@@ -335,12 +349,37 @@ def _grade(args: argparse.Namespace) -> None:
             students, github, taiga, policy.factor, match_with=(term_github, term_taiga)
         )
         matches = match_students(students, term_github.users, term_github.emails, term_taiga.users)
-        quality = quality_grades(matches, github.evidence + taiga.evidence, assessments, policy)
+        evidence = github.evidence + taiga.evidence
+        quality = quality_grades(matches, evidence, assessments, policy)
         outcome = period_outcome(team_data[0], period, matches, policy.factor)
-        results.append(PeriodResult(period, report, quality, outcome))
+        signals = period_signals(period, report, quality, matches, evidence)
+        results.append(PeriodResult(period, report, quality, outcome, signals))
     overall = combine(results, adjustments, policy, _method_text(models, agreement), team_data[1])
     print(format_overall(overall))
     print(f"Saved: {write_overall_excel(overall, args.excel)}", file=sys.stderr)
+    if args.reports:
+        cards = load_cards()
+        matches = match_students(
+            student_lists[0], term_github.users, term_github.emails, term_taiga.users
+        )
+        sections = {
+            row.name: grade_section(row, overall, args.appeal_until) for row in overall.rows
+        }
+        written = write_reports(
+            matches,
+            term_github.evidence + term_taiga.evidence,
+            assessments,
+            cards,
+            [Period(p.name, p.start, p.end) for p in periods],
+            models[0] if len(models) == 1 else f"{len(models)} modelin çoğunluk oyu",
+            agreement,
+            args.reports,
+            grades=sections,
+        )
+        print(
+            f"Saved {len(written)} student reports with the grade in {args.reports}",
+            file=sys.stderr,
+        )
 
 
 def _team_context(sources, students, term_github, term_taiga, measured):
