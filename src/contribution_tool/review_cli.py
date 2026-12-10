@@ -1,4 +1,4 @@
-"""Command line for the qualitative review (REQ-7)."""
+"""Command line for the qualitative review (REQ-7) and the overall grade (REQ-8)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,20 @@ import getpass
 import sys
 from pathlib import Path
 
+from contribution_tool.adjustments import load_adjustments
 from contribution_tool.cards import load_cards
-from contribution_tool.cli import add_source_arguments, check_dates, collect
+from contribution_tool.cli import (
+    add_source_arguments,
+    check_dates,
+    collect,
+    count_sources,
+    download,
+)
+from contribution_tool.excel import write_overall_excel
 from contribution_tool.matching import match_students, normalize_name
+from contribution_tool.overall import PeriodResult, combine, format_overall
+from contribution_tool.periods import load_periods, periods_file
+from contribution_tool.report import build_report
 from contribution_tool.review.agreement import (
     CANDIDATES,
     DEFAULT_DISAGREEMENTS,
@@ -45,9 +56,11 @@ from contribution_tool.review.report import (
     write_reports,
 )
 from contribution_tool.review.vote import VOTERS, Judge, majority, run_models
+from contribution_tool.scoring import DEFAULT_TARGET_FACTOR
 from contribution_tool.students import load_students
 
 MIN_VOTERS = 3  # with two models, every disagreement would be "uncertain"
+DEFAULT_GRADES = Path("data") / "proje-notlari.xlsx"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -134,6 +147,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     send.add_argument("--test-to", help="send the first report to this address instead")
     send.add_argument("--send", action="store_true", help="really send (default: only show)")
 
+    grade = commands.add_parser(
+        "grade", help="one project grade per student across the role periods (REQ-8)"
+    )
+    grade.add_argument("--students", required=True, type=Path, help="student list CSV")
+    add_source_arguments(grade, dates=False)
+    grade.add_argument(
+        "--periods", type=Path, help=f"role periods file (default: {periods_file()})"
+    )
+    grade.add_argument("--period", help="grade only this period, e.g. D2")
+    grade.add_argument("--adjustments", type=Path, help="instructor adjustments CSV")
+    grade.add_argument(
+        "--excel", type=Path, default=DEFAULT_GRADES, help=f"default: {DEFAULT_GRADES}"
+    )
+
     args = parser.parse_args(argv)
     if args.command in ("sheet", "assess", "report"):
         check_dates(commands.choices[args.command], args)
@@ -153,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
             _report(args)
         elif args.command == "send":
             _send(args)
+        elif args.command == "grade":
+            _grade(args)
         else:
             _calibrate(args)
     except (ValueError, RuntimeError, OSError) as error:
@@ -266,6 +295,30 @@ def _send(args: argparse.Namespace) -> None:
     sent, skipped = send_all(plan, config, password, log, test_to=args.test_to)
     target = f" to {args.test_to}" if args.test_to else ""
     print(f"Sent {len(sent)}{target}; {len(skipped)} unchanged, not sent again", file=sys.stderr)
+
+
+def _grade(args: argparse.Namespace) -> None:
+    """Grade each role period with its own dates and roles, then combine (REQ-8)."""
+    periods = load_periods(args.periods or periods_file())
+    term = (periods[0].start, periods[-1].end)
+    if args.period:
+        periods = [p for p in periods if p.name.lower() == args.period.strip().lower()]
+        if not periods:
+            raise ValueError(f"Period '{args.period}' is not in the periods file")
+    # Every file is checked before anything is downloaded
+    student_lists = [load_students(args.students, role_column=p.role_column) for p in periods]
+    adjustments = load_adjustments(args.adjustments) if args.adjustments else []
+
+    sources = download(args)
+    whole_term = count_sources(sources, *term)  # links students to accounts
+    results = []
+    for period, students in zip(periods, student_lists, strict=True):
+        github, taiga = count_sources(sources, period.start, period.end)
+        report = build_report(students, github, taiga, DEFAULT_TARGET_FACTOR, match_with=whole_term)
+        results.append(PeriodResult(period, report))
+    overall = combine(results, adjustments, DEFAULT_TARGET_FACTOR)
+    print(format_overall(overall))
+    print(f"Saved: {write_overall_excel(overall, args.excel)}", file=sys.stderr)
 
 
 def _progress(text: str) -> None:
