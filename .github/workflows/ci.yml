@@ -27,4 +27,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: pytest
+      # #103 was merged at 90% total coverage (review/report.py 32%); 95% stops such a change
+      - run: pytest --cov=contribution_tool --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under=95
