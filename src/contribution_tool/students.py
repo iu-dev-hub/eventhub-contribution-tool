@@ -1,4 +1,4 @@
-"""Loading the instructor's student list (REQ-2.1)."""
+"""Loading the instructor's student list (REQ-2.1, REQ-8.11)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 
 NAME_COLUMN = "ad_soyad"
 ROLE_PREFIX = "rol"
+TEAM_COLUMN = "takim"  # the team, the same in every role period (REQ-8.11)
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,7 @@ class Student:
     role: str = ""
     emails: tuple[str, ...] = ()
     usernames: tuple[str, ...] = ()
+    team: str = ""
 
 
 def normalize_identifier(value: str) -> str:
@@ -43,7 +45,8 @@ def load_students(path: str | Path, role_column: str | None = None) -> list[Stud
             selected_role = role_column.lower()
         else:
             raise ValueError(f"Role column '{role_column}' not found. Available: {role_columns}")
-        id_columns = [c for c in columns if c != NAME_COLUMN and c not in role_columns]
+        not_ids = {NAME_COLUMN, TEAM_COLUMN, *role_columns}
+        id_columns = [c for c in columns if c not in not_ids]
 
         students = []
         for row in reader:
@@ -60,6 +63,7 @@ def load_students(path: str | Path, role_column: str | None = None) -> list[Stud
                     role=values.get(selected_role, "") if selected_role else "",
                     emails=tuple(i for i in ids if "@" in i),
                     usernames=tuple(i for i in ids if "@" not in i),
+                    team=values.get(TEAM_COLUMN, "").lower(),
                 )
             )
         return students

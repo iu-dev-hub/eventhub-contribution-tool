@@ -15,6 +15,7 @@ from contribution_tool.adjustments import Adjustment
 from contribution_tool.cards import Card, CardItem
 from contribution_tool.excel import write_overall_excel
 from contribution_tool.github import GitHubData
+from contribution_tool.outcome import METRICS
 from contribution_tool.overall import PeriodResult, combine, format_overall, period_grade
 from contribution_tool.periods import RolePeriod
 from contribution_tool.policy import POLICIES
@@ -158,7 +159,7 @@ def test_terminal_summary_shows_every_period():
     assert lines[0].split() == ["Student", "D1", "D2", "Calc", "Adj", "Final"]
     assert lines[1].split()[-5:] == ["90", "81", "86", "+5", "91"]
     assert "UNMATCHED" in lines[3]
-    assert "Policy: fair. Dönem notu = nicel %60 + nitel %40." in text
+    assert "Policy: fair. Dönem notu = nicel %60 + nitel %40;" in text
     assert "with warnings (see the Excel file): Test Öğrenci İki" in text
 
 
@@ -236,7 +237,7 @@ def test_detail_sheets_name_the_period_of_each_line(tmp_path):
     book = load_workbook(write_overall_excel(overall, tmp_path / "notlar.xlsx"))
     assert book["D2 nicel"]["A1"].value == "D2 · 2026-11-03 – 2026-11-30 · rol_d2"
     quality_rows = list(book["D1 nitel"].iter_rows(min_row=4, values_only=True))
-    assert quality_rows[0] == ("Test Öğrenci Bir", "Front", 90, 0.75, 90, 90, 2, 3, 4, 0)
+    assert quality_rows[0] == ("Test Öğrenci Bir", "Front", 90, 0.75, 90, None, 90, 2, 3, 4, 0)
     assert quality_rows[2][2] == "UNMATCHED"
     warnings = list(book["Uyarılar"].iter_rows(min_row=2, values_only=True))
     assert warnings == [("D1", PERIODS[0].report.warnings[0])]
@@ -289,7 +290,13 @@ CARDS = {
             ),
         ),
         fingerprint="card123",
-    )
+    ),
+    "discussion_post": Card(
+        kind="discussion_post",
+        title="Günlük yazısı",
+        items=(CardItem("pr.tg", "Yapılan iş yazılmış mı?", "kaynak", "Ne yaptığını yaz."),),
+        fingerprint="card456",
+    ),
 }
 REASON = "GEREKCE-VAR"  # the fake model says pr.why is met only when this is in the text
 
@@ -450,3 +457,59 @@ def test_unknown_policy_is_refused(capsys):
     with pytest.raises(SystemExit):
         review_cli.parse_args(["grade", "--students", "x.csv", "--policy", "kind"])
     assert "invalid choice: 'kind'" in capsys.readouterr().err
+
+
+# REQ-8.13, REQ-8.16 — With a team column the grade command adds the outcome grades
+
+
+def test_grade_command_adds_outcome_grades_with_a_team_column(grade_files, tmp_path, monkeypatch):
+    students, _, _ = grade_files
+    students.write_text(
+        "ad_soyad,rol_d1,rol_d2,takim,github\n"
+        "Test Öğrenci Bir,SM,Back,events,ogrencibir\n"
+        "Test Öğrenci İki,SM,Back,tickets,ogrenciiki\n",
+        encoding="utf-8",
+    )
+    thread = {
+        "id": "D_1",
+        "title": "Günlük — team-events",
+        "url": "https://example.org/d/2",
+        "createdAt": "2026-10-01T10:00:00Z",
+        "author": {"login": "hoca"},
+        "category": {"name": "Günlük"},
+        "comments": {
+            "pageInfo": {"hasNextPage": False},
+            "nodes": [
+                {
+                    "createdAt": f"2026-10-{day:02d}T10:00:00Z",
+                    "body": "Bugün testleri yazdım.",
+                    "url": "https://example.org/d/2#c",
+                    "author": {"login": "ogrencibir"},
+                    "replies": {"nodes": []},
+                }
+                for day in (5, 6, 12, 13)
+            ],
+        },
+    }
+    monkeypatch.setattr(cli, "fetch_discussions", lambda repo, send: [thread])
+    code, excel = run_grade(grade_files, tmp_path, "--period", "D1")
+    assert code == 0
+    book = load_workbook(excel)
+    assert "D1 sonuç" in book.sheetnames
+    notes = dict(book["Ekip verisi"].iter_rows(min_row=2, values_only=True))
+    assert notes["Ekipler"] == "events, tickets"
+    assert notes["Günlük başlığı olmayan ekip"] == "tickets (ölçüt dışarıda)"
+    rows = book["D1 sonuç"].iter_rows(min_row=4, values_only=True)
+    # the grade follows the value and score columns of the role's metrics
+    grades = {
+        (row[0], row[1]): row[2 + 2 * len(METRICS[row[0]])] for row in rows if row[0] in METRICS
+    }
+    # without Taiga only the daily meeting can be measured: events has a thread, tickets not
+    assert grades == {
+        ("Product Owner", "events"): None,
+        ("Product Owner", "tickets"): None,
+        ("Scrum Master", "events"): 100,
+        ("Scrum Master", "tickets"): None,
+    }
+    quality = list(book["D1 nitel"].iter_rows(min_row=4, values_only=True))
+    assert quality[0][5] == 100  # the outcome grade of Test Öğrenci Bir (SM, events)

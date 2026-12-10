@@ -1,4 +1,4 @@
-"""Writing the report to an Excel file (REQ-5.1, REQ-8.9)."""
+"""Writing the report to an Excel file (REQ-5.1, REQ-8.9, REQ-8.16)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from contribution_tool.guidance import LABELS, build_guidance
+from contribution_tool.outcome import METRICS as ROLE_METRICS
 from contribution_tool.overall import Overall, PeriodResult
 from contribution_tool.report import Report
 from contribution_tool.scoring import METRICS
@@ -51,12 +52,16 @@ def write_overall_excel(overall: Overall, path: str | Path) -> Path:
         _grades_sheet(workbook.create_sheet(f"{period.name} nicel"), result.report, title)
         _guidance_sheet(workbook.create_sheet(f"{period.name} rehber"), result.report)
         _quality_sheet(workbook.create_sheet(f"{period.name} nitel"), result, overall)
+        if result.outcome.teams:
+            _outcome_sheet(workbook.create_sheet(f"{period.name} sonuç"), result)
     warnings = [(r.period.name, w) for r in overall.periods for w in r.report.warnings]
     _table_sheet(workbook.create_sheet("Uyarılar"), ["Dönem", "Uyarı"], warnings)
     unlinked = [(r.period.name, a) for r in overall.periods for a in r.report.unlinked]
     _table_sheet(workbook.create_sheet("Bağlanmayan hesaplar"), ["Dönem", "Hesap"], unlinked)
     adjustments = [(row.name, reason) for row in overall.rows for reason in row.reasons]
     _table_sheet(workbook.create_sheet("Düzeltmeler"), ["Öğrenci", "Düzeltme"], adjustments)
+    if overall.data:
+        _table_sheet(workbook.create_sheet("Ekip verisi"), ["Konu", "Değer"], overall.data)
     _table_sheet(workbook.create_sheet("Ayarlar"), ["Ayar", "Değer"], _settings(overall))
 
     path = Path(path)
@@ -129,6 +134,7 @@ def _quality_sheet(sheet, result: PeriodResult, overall: Overall) -> None:
         "Nicel",
         "Nitel oran",
         "Nitel",
+        "Sonuç",
         "Dönem notu",
         "Katkı",
         "Karşılanan",
@@ -147,6 +153,7 @@ def _quality_sheet(sheet, result: PeriodResult, overall: Overall) -> None:
             UNMATCHED if student.unmatched else student.grade,
             quality.rate if quality else None,
             quality.grade if quality else None,
+            result.outcome.students.get(student.name),
             overall_row.grades[index],
             quality.contributions if quality else None,
             quality.met if quality else None,
@@ -162,6 +169,38 @@ def _quality_sheet(sheet, result: PeriodResult, overall: Overall) -> None:
     sheet.column_dimensions["B"].width = 14
     for column in range(3, len(names) + 1):
         sheet.column_dimensions[get_column_letter(column)].width = 12
+
+
+def _outcome_sheet(sheet, result: PeriodResult) -> None:
+    """Each team's metric values, scores and outcome grade per role (REQ-8.13, REQ-8.16)."""
+    sheet["A1"] = f"{result.period.name} · rol sonuç notu (ekiplerin medyanı = 100)"
+    sheet["A1"].font = Font(bold=True, size=13)
+    row = 3
+    for role, metrics in ROLE_METRICS.items():
+        teams = [t for t in result.outcome.teams if t.role == role]
+        if not teams:
+            continue
+        names = ["Rol", "Ekip"]
+        for metric in metrics:
+            names += [metric.label, "puan"]
+        names.append("Sonuç notu")
+        _header(sheet, row, names)
+        for team in teams:
+            row += 1
+            values: list = [role, team.team]
+            for metric in metrics:
+                value = team.values.get(metric.id)
+                values += [None if value is None else round(value, 3), team.scores.get(metric.id)]
+            values.append(team.grade)
+            for column, value in enumerate(values, 1):
+                cell = sheet.cell(row, column, value)
+                if column > 2 and column % 2 == 0 and value is not None and column < len(names):
+                    cell.number_format = "0%"
+        row += 2
+    sheet.column_dimensions["A"].width = 16
+    sheet.column_dimensions["B"].width = 12
+    for column in range(3, 3 + 2 * max(len(m) for m in ROLE_METRICS.values()) + 1):
+        sheet.column_dimensions[get_column_letter(column)].width = 13
 
 
 def _settings(overall: Overall) -> list[tuple]:

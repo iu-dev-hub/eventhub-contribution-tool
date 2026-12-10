@@ -207,6 +207,23 @@ are reused.
 | Items the models did not agree on | not met | left out | left out |
 | Periods | equal weight | equal weight | best period 60% |
 
+With a `takim` column in the student list (`accounts`, `events`, `tickets`, `payments`,
+`mobile`; the same in every period), Product Owners and Scrum Masters also get a role
+outcome grade: what their team achieved in the areas they are accountable for, compared
+with the median of the teams. Stories are linked to a team by their `team-<name>` tag,
+otherwise by the team of the student who wrote them; the daily meeting by the team name
+in the title of the "Günlük" thread.
+
+| Role | Metrics |
+|---|---|
+| PO | stories accepted; done moves made by the PO; days from Testte to Bitti; stories that were Hazır before Yapılıyor; stories with team tag and epic; issues left "Yeni" over 7 days |
+| SM | sprint stories done by the sprint end; days from Yapılıyor to Bitti; sprint stories with points; members with two daily posts a week |
+
+A metric that cannot be measured for a team (e.g. no daily thread) is left out, not
+counted as 0. The "<period> sonuç" sheets show every value and score, and the
+"Ekip verisi" sheet lists what to check: untagged stories, records without a team,
+teams without a daily thread and how each Taiga status name was understood.
+
 The first sheet of `data/proje-notlari.xlsx` ("Genel") shows each student's period
 grades and the project grade with the adjustment. Quantitative, guidance and
 qualitative details of each period, warnings and settings are on the following sheets.

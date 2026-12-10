@@ -45,6 +45,7 @@ query($owner: String!, $name: String!, $cursor: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         id title url createdAt author { login }
+        category { name }
         comments(first: 100) {
           pageInfo { hasNextPage endCursor }
           nodes {

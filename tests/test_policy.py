@@ -58,6 +58,28 @@ def test_project_grade_combines_the_periods(name, grades, expected):
     assert POLICIES[name].project_grade(grades) == expected
 
 
+@pytest.mark.parametrize(
+    ("name", "weights"),
+    [
+        ("strict", ("0.35", "0.35", "0.30")),
+        ("fair", ("0.45", "0.30", "0.25")),
+        ("lenient", ("0.56", "0.24", "0.20")),
+    ],
+)
+def test_outcome_weights_add_up_to_one(name, weights):
+    assert POLICIES[name].outcome_weights == tuple(Decimal(w) for w in weights)
+    assert sum(POLICIES[name].outcome_weights) == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [("strict", 68), ("fair", 70), ("lenient", 72)],  # 67.5, 69.5 and 71.6
+)
+def test_period_grade_with_an_outcome_grade(name, expected):
+    # 80 quantitative, 70 qualitative, 50 outcome
+    assert POLICIES[name].period_grade(80, 70, 50) == expected
+
+
 def test_project_grade_needs_a_period():
     with pytest.raises(ValueError, match="At least one"):
         POLICIES["fair"].project_grade([])
@@ -65,7 +87,8 @@ def test_project_grade_needs_a_period():
 
 def test_formula_is_written_in_words():
     assert POLICIES["fair"].describe() == (
-        "Dönem notu = nicel %60 + nitel %40. Proje notu = dönem notlarının ortalaması."
+        "Dönem notu = nicel %60 + nitel %40; rol sonuç notu olanlarda nicel %45 + nitel %30 "
+        "+ sonuç %25. Proje notu = dönem notlarının ortalaması."
     )
     assert (
         POLICIES["lenient"]
