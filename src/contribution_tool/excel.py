@@ -1,4 +1,4 @@
-"""Writing the report to an Excel file (REQ-5.1)."""
+"""Writing the report to an Excel file (REQ-5.1, REQ-8.9)."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from contribution_tool.guidance import LABELS, build_guidance
+from contribution_tool.overall import Overall
 from contribution_tool.report import Report
 from contribution_tool.scoring import METRICS
 
@@ -36,6 +37,97 @@ def write_excel(report: Report, path: str | Path, title: str = "") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(path)
     return path
+
+
+def write_overall_excel(overall: Overall, path: str | Path) -> Path:
+    """The overall sheet first, then the details of each period (REQ-8.9)."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Genel"
+    _overall_sheet(sheet, overall)
+    for result in overall.periods:
+        period = result.period
+        title = f"{period.name} · {period.start} – {period.end} · {period.role_column}"
+        _grades_sheet(workbook.create_sheet(f"{period.name} nicel"), result.report, title)
+        _guidance_sheet(workbook.create_sheet(f"{period.name} rehber"), result.report)
+    warnings = [(r.period.name, w) for r in overall.periods for w in r.report.warnings]
+    _table_sheet(workbook.create_sheet("Uyarılar"), ["Dönem", "Uyarı"], warnings)
+    unlinked = [(r.period.name, a) for r in overall.periods for a in r.report.unlinked]
+    _table_sheet(workbook.create_sheet("Bağlanmayan hesaplar"), ["Dönem", "Hesap"], unlinked)
+    adjustments = [(row.name, reason) for row in overall.rows for reason in row.reasons]
+    _table_sheet(workbook.create_sheet("Düzeltmeler"), ["Öğrenci", "Düzeltme"], adjustments)
+    _table_sheet(workbook.create_sheet("Ayarlar"), ["Ayar", "Değer"], _settings(overall))
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(path)
+    return path
+
+
+def _overall_sheet(sheet, overall: Overall) -> None:
+    sheet["A1"] = "Proje notları"
+    sheet["A1"].font = Font(bold=True, size=13)
+    sheet["A2"] = (
+        "Dönem notu: rol medyanındaki öğrenci 100 alır. "
+        "Proje notu: dönem notlarının ortalaması + düzeltme."
+    )
+    periods = [result.period.name for result in overall.periods]
+    names = ["Öğrenci", "Roller", *periods, "Ortalama", "Düzeltme", "Proje notu", "Not"]
+    _header(sheet, 4, names)
+    for row, r in enumerate(overall.rows, 5):
+        note = "eşleşmedi" if r.unmatched else ("bkz. Uyarılar" if r.warned else None)
+        values = [
+            r.name,
+            " → ".join(role for role in r.roles if role),
+            *r.grades,
+            r.mean,
+            r.adjustment or None,
+            UNMATCHED if r.unmatched else r.final,
+            note,
+        ]
+        for column, value in enumerate(values, 1):
+            sheet.cell(row, column, value)
+        if r.unmatched:
+            for column in range(1, len(names) + 1):
+                sheet.cell(row, column).fill = UNMATCHED_FILL
+        sheet.cell(row, len(names) - 1).font = Font(bold=True)
+
+    last = 4 + len(overall.rows)
+    final = get_column_letter(len(names) - 1)
+    sheet.conditional_formatting.add(
+        f"{final}5:{final}{max(last, 5)}",
+        ColorScaleRule(
+            start_type="num",
+            start_value=0,
+            start_color="F8696B",
+            mid_type="num",
+            mid_value=60,
+            mid_color="FFEB84",
+            end_type="num",
+            end_value=100,
+            end_color="63BE7B",
+        ),
+    )
+    sheet.freeze_panes = "B5"
+    sheet.auto_filter.ref = f"A4:{get_column_letter(len(names))}{max(last, 4)}"
+    sheet.column_dimensions["A"].width = 26
+    sheet.column_dimensions["B"].width = 24
+    for column in range(3, len(names)):
+        sheet.column_dimensions[get_column_letter(column)].width = 11
+    sheet.column_dimensions[get_column_letter(len(names))].width = 16
+
+
+def _settings(overall: Overall) -> list[tuple]:
+    rows: list[tuple] = [
+        (f"Dönem {r.period.name}", f"{r.period.start} – {r.period.end}, {r.period.role_column}")
+        for r in overall.periods
+    ]
+    rows += [
+        ("Rol hedef katsayısı", overall.factor),
+        ("Proje notu", "dönem notlarının eşit ağırlıklı ortalaması + düzeltme"),
+        ("Nitel değerlendirme", "bu sürümde yok; dönem notu yalnızca nicel"),
+    ]
+    return rows
 
 
 def _header(sheet, row: int, names: list[str]) -> None:

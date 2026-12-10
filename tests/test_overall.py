@@ -1,0 +1,321 @@
+"""Tests for the overall project grade across role periods (REQ-8.2, REQ-8.7, REQ-8.9).
+
+GitHub is replaced by fake functions; no test connects to the internet.
+"""
+
+from collections import Counter
+from datetime import date
+
+import pytest
+from openpyxl import load_workbook
+
+from contribution_tool import cli, review_cli
+from contribution_tool.adjustments import Adjustment
+from contribution_tool.excel import write_overall_excel
+from contribution_tool.github import GitHubData
+from contribution_tool.overall import PeriodResult, combine, format_overall, mean_grade
+from contribution_tool.periods import RolePeriod
+from contribution_tool.report import Report, StudentResult, build_report
+from contribution_tool.students import Student
+from contribution_tool.taiga import TaigaData
+
+D1 = RolePeriod("D1", date(2026, 9, 29), date(2026, 11, 2), "rol_d1")
+D2 = RolePeriod("D2", date(2026, 11, 3), date(2026, 11, 30), "rol_d2")
+
+
+def result(name, role, grade):
+    return StudentResult(
+        name=name,
+        role=role,
+        accounts=() if grade is None else ("hesap",),
+        methods=(),
+        counts={},
+        score=0.0,
+        grade=grade,
+    )
+
+
+def period(role_period, students, warnings=(), unlinked=()):
+    report = Report(
+        students=[result(*s) for s in students],
+        targets={},
+        unlinked=list(unlinked),
+        warnings=list(warnings),
+    )
+    return PeriodResult(role_period, report)
+
+
+PERIODS = [
+    period(
+        D1,
+        [
+            ("Test Öğrenci Bir", "Front", 90),
+            ("Test Öğrenci İki", "Back", 45),
+            ("Test Öğrenci Üç", "Diğer", None),
+        ],
+        warnings=["Test Öğrenci İki: no Taiga account found, the grade may be incomplete"],
+        unlinked=["yabanci"],
+    ),
+    period(
+        D2,
+        [
+            ("Test Öğrenci Bir", "Testçi", 81),
+            ("Test Öğrenci İki", "Product Owner", 100),
+            ("Test Öğrenci Üç", "Diğer", None),
+        ],
+    ),
+]
+
+
+def rows_by_name(overall):
+    return {row.name: row for row in overall.rows}
+
+
+# REQ-8.7 — The project grade combines the period grades; adjustments apply to it
+
+
+@pytest.mark.parametrize(
+    ("grades", "mean"), [((90, 81), 86), ((45, 100), 73), ((70,), 70), ((0, 1), 1)]
+)
+def test_mean_is_rounded_half_up(grades, mean):
+    assert mean_grade(grades) == mean
+
+
+def test_each_student_gets_period_grades_and_a_project_grade():
+    rows = rows_by_name(combine(PERIODS))
+    assert rows["Test Öğrenci Bir"].roles == ("Front", "Testçi")
+    assert rows["Test Öğrenci Bir"].grades == (90, 81)
+    assert rows["Test Öğrenci Bir"].final == 86
+    assert rows["Test Öğrenci İki"].final == 73
+
+
+def test_rows_keep_the_order_of_the_student_list():
+    names = [row.name for row in combine(PERIODS).rows]
+    assert names == ["Test Öğrenci Bir", "Test Öğrenci İki", "Test Öğrenci Üç"]
+
+
+def test_unmatched_student_has_no_project_grade():
+    row = rows_by_name(combine(PERIODS))["Test Öğrenci Üç"]
+    assert row.unmatched
+    assert row.final is None
+
+
+def test_adjustment_applies_to_the_project_grade_and_stays_within_0_and_100():
+    adjustments = [
+        Adjustment("Test Öğrenci Bir", 20, "Sunum"),
+        Adjustment("test öğrenci iki", -80, "Kopya"),
+    ]
+    rows = rows_by_name(combine(PERIODS, adjustments))
+    assert rows["Test Öğrenci Bir"].mean == 86
+    assert rows["Test Öğrenci Bir"].final == 100
+    assert rows["Test Öğrenci Bir"].reasons == ("+20: Sunum",)
+    assert rows["Test Öğrenci İki"].final == 0
+
+
+def test_adjustment_for_an_unknown_student_stops_the_tool():
+    with pytest.raises(ValueError, match="not in the list"):
+        combine(PERIODS, [Adjustment("Test Öğrenci Dört", 5, "Kanaat")])
+
+
+def test_student_with_a_warning_in_any_period_is_marked():
+    rows = rows_by_name(combine(PERIODS))
+    assert rows["Test Öğrenci İki"].warned
+    assert not rows["Test Öğrenci Bir"].warned
+
+
+def test_no_period_is_refused():
+    with pytest.raises(ValueError, match="At least one"):
+        combine([])
+
+
+def test_terminal_summary_shows_every_period():
+    text = format_overall(combine(PERIODS, [Adjustment("Test Öğrenci Bir", 5, "Sunum")]))
+    lines = text.splitlines()
+    assert lines[0].split() == ["Student", "D1", "D2", "Mean", "Adj", "Final"]
+    assert lines[1].split()[-5:] == ["90", "81", "86", "+5", "91"]
+    assert "UNMATCHED" in lines[3]
+    assert "with warnings (see the Excel file): Test Öğrenci İki" in text
+
+
+# REQ-8.2 — A student without work in one period gets 0 there, not "not matched"
+
+
+def github_data(counts):
+    data = GitHubData()
+    for login, values in counts.items():
+        data.counts[login] = Counter(values)
+    return data
+
+
+def test_whole_term_data_links_a_student_without_work_in_the_period():
+    students = [
+        Student("Test Öğrenci Bir", "Back", usernames=("ogrencibir",)),
+        Student("Test Öğrenci İki", "Back", usernames=("ogrenciiki",)),
+    ]
+    period_data = github_data({"ogrencibir": {"pr_merged": 2}})
+    term_data = github_data({"ogrencibir": {"pr_merged": 3}, "ogrenciiki": {"pr_merged": 1}})
+
+    alone = build_report(students, period_data, TaigaData())
+    linked = build_report(students, period_data, TaigaData(), match_with=(term_data, TaigaData()))
+
+    assert alone.students[1].grade is None
+    assert linked.students[1].grade == 0
+    assert linked.students[0].counts == {"pr_merged": 2}  # counts still come from the period
+
+
+# REQ-8.9 — The overall sheet comes first; the details follow on other sheets
+
+
+def test_workbook_starts_with_the_overall_sheet(tmp_path):
+    overall = combine(PERIODS, [Adjustment("Test Öğrenci Bir", 5, "Sunum")])
+    book = load_workbook(write_overall_excel(overall, tmp_path / "out" / "notlar.xlsx"))
+    assert book.sheetnames == [
+        "Genel",
+        "D1 nicel",
+        "D1 rehber",
+        "D2 nicel",
+        "D2 rehber",
+        "Uyarılar",
+        "Bağlanmayan hesaplar",
+        "Düzeltmeler",
+        "Ayarlar",
+    ]
+    sheet = book["Genel"]
+    header = [cell.value for cell in sheet[4]]
+    assert header == [
+        "Öğrenci",
+        "Roller",
+        "D1",
+        "D2",
+        "Ortalama",
+        "Düzeltme",
+        "Proje notu",
+        "Not",
+    ]
+    rows = [list(row) for row in sheet.iter_rows(min_row=5, values_only=True)]
+    assert rows[0] == ["Test Öğrenci Bir", "Front → Testçi", 90, 81, 86, 5, 91, None]
+    assert rows[1][-1] == "bkz. Uyarılar"
+    assert rows[2][-2:] == ["UNMATCHED", "eşleşmedi"]
+
+
+def test_detail_sheets_name_the_period_of_each_line(tmp_path):
+    book = load_workbook(write_overall_excel(combine(PERIODS), tmp_path / "notlar.xlsx"))
+    assert book["D2 nicel"]["A1"].value == "D2 · 2026-11-03 – 2026-11-30 · rol_d2"
+    warnings = list(book["Uyarılar"].iter_rows(min_row=2, values_only=True))
+    assert warnings == [("D1", PERIODS[0].report.warnings[0])]
+    assert list(book["Bağlanmayan hesaplar"].iter_rows(min_row=2, values_only=True)) == [
+        ("D1", "yabanci")
+    ]
+    settings = dict(book["Ayarlar"].iter_rows(min_row=2, values_only=True))
+    assert settings["Dönem D1"] == "2026-09-29 – 2026-11-02, rol_d1"
+    assert settings["Nitel değerlendirme"].startswith("bu sürümde yok")
+
+
+# REQ-8.1, REQ-8.2 — The grade command reads the periods and grades each one
+
+
+STUDENTS = (
+    "ad_soyad,rol_d1,rol_d2,github\n"
+    "Test Öğrenci Bir,Back,Front,ogrencibir\n"
+    "Test Öğrenci İki,Back,Front,ogrenciiki\n"
+)
+PERIODS_TOML = """
+[[period]]
+name = "D1"
+start = 2026-09-29
+end = 2026-11-02
+role_column = "rol_d1"
+
+[[period]]
+name = "D2"
+start = 2026-11-03
+end = 2026-11-30
+role_column = "rol_d2"
+"""
+
+
+def pull_request(number, login, day):
+    return {
+        "number": number,
+        "author": {"login": login},
+        "createdAt": f"{day}T10:00:00Z",
+        "mergedAt": f"{day}T12:00:00Z",
+        "reviews": {"nodes": []},
+        "commits": {"nodes": []},
+    }
+
+
+@pytest.fixture
+def grade_files(tmp_path, monkeypatch):
+    pulls = [
+        pull_request(1, "ogrencibir", "2026-10-01"),
+        pull_request(2, "ogrencibir", "2026-10-02"),
+        pull_request(3, "ogrenciiki", "2026-10-03"),  # İki works only in D1
+        pull_request(4, "ogrencibir", "2026-11-10"),
+    ]
+    downloads = []
+    monkeypatch.setattr(cli, "get_token", lambda: "test-token")
+    monkeypatch.setattr(cli, "fetch_pull_requests", lambda repo, send: downloads.append(1) or pulls)
+    monkeypatch.setattr(cli, "fetch_discussions", lambda repo, send: [])
+    students = tmp_path / "ogrenciler.csv"
+    students.write_text(STUDENTS, encoding="utf-8")
+    periods = tmp_path / "periods.toml"
+    periods.write_text(PERIODS_TOML, encoding="utf-8")
+    return students, periods, downloads
+
+
+def run_grade(grade_files, tmp_path, *extra):
+    students, periods, _ = grade_files
+    excel = tmp_path / "notlar.xlsx"
+    argv = ["grade", "--students", str(students), "--periods", str(periods)]
+    return review_cli.main([*argv, "--excel", str(excel), *extra]), excel
+
+
+def test_grade_command_grades_each_period_and_downloads_once(grade_files, tmp_path, capsys):
+    code, excel = run_grade(grade_files, tmp_path)
+    assert code == 0
+    assert len(grade_files[2]) == 1
+    rows = list(load_workbook(excel)["Genel"].iter_rows(min_row=5, values_only=True))
+    assert rows[0][:7] == ("Test Öğrenci Bir", "Back → Front", 100, 100, 100, None, 100)
+    assert rows[1][:7] == ("Test Öğrenci İki", "Back → Front", 67, 0, 34, None, 34)
+    assert "Test Öğrenci İki" in capsys.readouterr().out
+
+
+def test_grade_command_can_grade_one_period(grade_files, tmp_path):
+    code, excel = run_grade(grade_files, tmp_path, "--period", "d2")
+    assert code == 0
+    book = load_workbook(excel)
+    assert "D1 nicel" not in book.sheetnames
+    rows = list(book["Genel"].iter_rows(min_row=5, values_only=True))
+    assert rows[1][:3] == ("Test Öğrenci İki", "Front", 0)  # matched through D1, not UNMATCHED
+
+
+def test_unknown_period_stops_before_downloading(grade_files, tmp_path, capsys):
+    code, _ = run_grade(grade_files, tmp_path, "--period", "D3")
+    assert code == 1
+    assert "Period 'D3' is not in the periods file" in capsys.readouterr().err
+    assert grade_files[2] == []
+
+
+def test_missing_role_column_stops_before_downloading(grade_files, tmp_path, capsys):
+    students, _, downloads = grade_files
+    students.write_text("ad_soyad,rol_d1,github\nTest Öğrenci Bir,Back,ogrencibir\n")
+    code, _ = run_grade(grade_files, tmp_path)
+    assert code == 1
+    assert "Role column 'rol_d2' not found" in capsys.readouterr().err
+    assert downloads == []
+
+
+def test_grade_command_reads_adjustments(grade_files, tmp_path):
+    adjustments = tmp_path / "duzeltmeler.csv"
+    adjustments.write_text("ad_soyad,puan,gerekce\nTest Öğrenci İki,10,Sunum\n", encoding="utf-8")
+    code, excel = run_grade(grade_files, tmp_path, "--adjustments", str(adjustments))
+    assert code == 0
+    rows = list(load_workbook(excel)["Genel"].iter_rows(min_row=5, values_only=True))
+    assert rows[1][5:7] == (10, 44)
+
+
+def test_grade_command_has_no_start_or_end_option(capsys):
+    with pytest.raises(SystemExit):
+        review_cli.parse_args(["grade", "--students", "x.csv", "--start", "2026-10-01"])
+    assert "unrecognized arguments: --start" in capsys.readouterr().err
