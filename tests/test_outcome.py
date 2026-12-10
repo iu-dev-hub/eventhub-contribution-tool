@@ -330,3 +330,16 @@ def test_unknown_status_names_are_shown():
     context = build_context(MATCHES, STORIES[:1], history, [], [], [])
     notes = dict(data_notes(context, MATCHES))
     assert notes["Durum 'doing'"] == "1 geçiş, grup: tanınmadı"
+
+
+def test_archived_status_is_recognised_and_left_out_of_sprint_metrics(context):
+    archived = story("6", "6", "team-events", "poa", finish="2026-10-11", points="8")
+    archived["status"] = "Archived"
+    history = [[change("New", "Archived", "2026-10-09")]]
+    with_archived = build_context(
+        MATCHES, [*STORIES, archived], [*STORY_HISTORIES, *history], ISSUES, ISSUE_HISTORIES, []
+    )
+    for metric in ("sm.sprint_reliability", "sm.points_entered"):
+        assert values(with_archived, "Scrum Master", "events")[metric] == 0.5  # as without it
+    notes = dict(data_notes(with_archived, MATCHES))
+    assert notes["Durum 'archived'"] == "1 geçiş, grup: arşiv (sprint ölçütlerine girmez)"

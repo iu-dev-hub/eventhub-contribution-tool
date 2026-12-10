@@ -38,6 +38,7 @@ READY = frozenset({"hazir", "ready"})
 IN_PROGRESS = frozenset({"yapiliyor", "in progress"})
 TESTING = frozenset({"testte", "ready for test", "in test", "test"})
 DONE = DONE_STATUSES
+ARCHIVED = frozenset({"archived", "arsiv", "arsivlendi"})  # taken out of scope by the PO
 
 
 @dataclass(frozen=True)
@@ -299,8 +300,11 @@ def bug_aging(
 
 
 def _sprint_stories(context: Context, team: str, period: RolePeriod) -> list[tuple[Item, date]]:
+    """Stories of sprints that end in the period; archived stories left the sprint's scope."""
     found = []
     for story in _team_stories(context, team):
+        if normalize_name(story.row.get("status") or "") in ARCHIVED:
+            continue
         finish = parse_date(story.row.get("sprint_estimated_finish"))
         if _in(finish, period):
             found.append((story, finish))
@@ -488,6 +492,7 @@ def data_notes(context: Context, matches: Sequence[MatchResult]) -> list[tuple[s
         notes.append(("Günlük başlığı olmayan ekip", ", ".join(missing) + " (ölçüt dışarıda)"))
     groups = {"yeni": NEW, "hazır": READY, "yapılıyor": IN_PROGRESS, "testte": TESTING}
     groups["bitti"] = DONE
+    groups["arşiv (sprint ölçütlerine girmez)"] = ARCHIVED
     for status, count in sorted(context.statuses.items()):
         group = next((name for name, names in groups.items() if status in names), "tanınmadı")
         notes.append((f"Durum '{status}'", f"{count} geçiş, grup: {group}"))
