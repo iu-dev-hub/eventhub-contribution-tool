@@ -15,13 +15,16 @@ from contribution_tool.outcome import (
     changes_of,
     daily_posts,
     data_notes,
+    is_test_file,
     link_items,
+    manual_test,
     period_outcome,
     score,
     tag_team,
     team_outcomes,
 )
 from contribution_tool.periods import RolePeriod
+from contribution_tool.snapshot import Snapshot
 from contribution_tool.students import Student
 
 D1 = RolePeriod("D1", date(2026, 10, 5), date(2026, 10, 18), "rol_d1")  # Monday to Sunday
@@ -289,9 +292,15 @@ def test_outcome_grades_go_to_the_role_holders(context):
     # events SM: 0.67, 0.68, 0.67, 1.5 -> 88; tickets SM -> 100
     assert outcome.students["Test Öğrenci İki"] == 88
     assert outcome.students["Test Öğrenci Dört"] == 100
-    assert "Test Öğrenci Beş" not in outcome.students  # Back has no metrics yet
-    mobile = [t for t in outcome.teams if t.team == "mobile"]
-    assert [(t.role, t.grade) for t in mobile] == [("Product Owner", 0), ("Scrum Master", None)]
+    assert "Test Öğrenci Beş" not in outcome.students  # mobile's Back: nothing measurable
+    mobile = {t.role: t.grade for t in outcome.teams if t.team == "mobile"}
+    assert mobile == {
+        "Product Owner": 0,
+        "Scrum Master": None,
+        "Testçi": None,
+        "Back": None,
+        "Front": None,
+    }
 
 
 def test_unmatched_student_gets_no_outcome_grade(context):
@@ -343,3 +352,160 @@ def test_archived_status_is_recognised_and_left_out_of_sprint_metrics(context):
         assert values(with_archived, "Scrum Master", "events")[metric] == 0.5  # as without it
     notes = dict(data_notes(with_archived, MATCHES))
     assert notes["Durum 'archived'"] == "1 geçiş, grup: arşiv (sprint ölçütlerine girmez)"
+
+
+# REQ-8.12, REQ-8.13 — Pull requests, testers and developers
+
+
+def pull(
+    number, title, author="dev", body="", files=(), created="2026-10-07", merged=None, branch=""
+):
+    return {
+        "number": number,
+        "title": title,
+        "headRefName": branch,
+        "body": body,
+        "author": {"login": author},
+        "createdAt": f"{created}T10:00:00Z",
+        "mergedAt": f"{merged}T10:00:00Z" if merged else None,
+        "files": {"nodes": [{"path": path} for path in files]},
+    }
+
+
+MANUAL_BODY = """## Related work item (Taiga)
+TG-2
+
+## How was it tested?
+<!-- Hangi testleri eklediniz? Elle test, cihaz, geçti gibi kelimeler burada sayılmaz -->
+- Manuel test: Android telefonda giriş ekranı denendi, beklenen mesaj göründü, geçti.
+
+## AI usage
+Başarılı bir şekilde kullanıldı.
+"""
+
+PULLS = [
+    pull(
+        1,
+        "feat(events): add form (TG-1)",
+        files=["app/events/routes.py", "tests/unit/test_events.py"],
+        merged="2026-10-09",
+    ),
+    pull(
+        2,
+        "feat(events): add list",
+        branch="feature/tg-2-list",
+        body=MANUAL_BODY,
+        merged="2026-10-15",
+    ),
+    pull(
+        3,
+        "feat(tickets): seats (TG-3)",
+        files=["app/tickets/services.py"],
+        created="2026-10-05",
+        merged="2026-10-08",
+    ),
+    pull(4, "docs: readme", author="pob", files=["README.md"]),  # no TG number: the author's team
+    pull(5, "chore: ci", author="hoca"),  # no team at all
+]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (MANUAL_BODY, True),
+        ("## How was it tested?\n- Unit tests: test_events.py geçti\n", False),  # not manual
+        ("## How was it tested?\n- Elle denendi\n", False),  # no result
+        ("Elle test edildi, geçti.\n", False),  # no test section
+        ("<!-- ## How was it tested? manuel geçti -->", False),  # template comment only
+        ("### Nasıl test edildi / How was it tested\nKeşif testi yapıldı ✅", True),
+    ],
+)
+def test_manual_test_needs_the_test_section_and_a_result(body, expected):
+    assert manual_test(body) is expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("tests/unit/test_a.py", True),
+        ("mobile_client/models/test_models.py", True),
+        ("app/api/tests/helpers.py", True),
+        ("app/events/routes.py", False),
+        ("docs/testing.md", False),
+    ],
+)
+def test_test_files(path, expected):
+    assert is_test_file(path) is expected
+
+
+@pytest.fixture
+def full_context():
+    snapshot = Snapshot(
+        commit="abc12345",
+        files={"app/events/a.py": (9, 10), "app/tickets/b.py": (3, 10)},
+        failed=2,
+        owners=[("/app/events/", "events"), ("/app/tickets/", "tickets")],
+        rules={"events": ["BR-2.1", "BR-2.2"], "tickets": ["BR-3.1"]},
+        mentioned=["BR-2.1", "BR-3.1"],
+    )
+    histories = [list(h) for h in STORY_HISTORIES]
+    histories[0].append(change("Ready for test", "In progress", "2026-10-09", "dev"))  # back
+    return build_context(
+        MATCHES, STORIES, histories, ISSUES, ISSUE_HISTORIES, DISCUSSIONS, PULLS, {"D1": snapshot}
+    )
+
+
+def test_pull_requests_are_linked_by_tg_number_else_by_author(full_context):
+    teams = {p.number: (p.team, p.refs) for p in full_context.pulls}
+    assert teams == {
+        1: ("events", ("1",)),
+        2: ("events", ("2",)),  # from the branch name
+        3: ("tickets", ("3",)),
+        4: ("tickets", ()),
+        5: ("", ()),
+    }
+
+
+def test_tester_metrics(full_context):
+    assert values(full_context, "Testçi", "events") == {
+        "test.stories": 1.0,  # story 1 with test files, story 2 tested by hand
+        "test.rules": 0.5,
+    }
+    assert values(full_context, "Testçi", "tickets") == {"test.stories": 0.0, "test.rules": 1.0}
+    assert values(full_context, "Testçi", "mobile") == {"test.stories": None, "test.rules": None}
+
+
+def test_developer_metrics(full_context):
+    assert values(full_context, "Back", "events") == {
+        "dev.coverage": 0.9,
+        "dev.with_pull": 1.0,
+        "dev.rework": 0.5,  # story 1 came back from testing
+        "dev.pull_days": 5.0,  # 2 and 8 days
+    }
+    assert values(full_context, "Front", "tickets") == {
+        "dev.coverage": 0.3,
+        "dev.with_pull": 1.0,
+        "dev.rework": 0.0,
+        "dev.pull_days": 3.0,
+    }
+
+
+def test_coverage_metrics_are_left_out_without_a_clone(context):
+    assert values(context, "Back", "events")["dev.coverage"] is None
+    assert values(context, "Testçi", "events")["test.rules"] is None
+
+
+def test_data_notes_name_the_commit_and_the_pulls_without_a_team(context, full_context):
+    notes = dict(data_notes(full_context, MATCHES))
+    assert notes["EventHub D1"] == "commit abc12345, başarısız test 2"
+    assert notes["Ekipsiz PR"] == "#5"
+    assert "EventHub kopyası" not in notes
+    without = dict(data_notes(context, MATCHES))
+    assert without["EventHub kopyası"].startswith("verilmedi")
+
+
+def test_period_without_a_commit_is_noted():
+    context = build_context(MATCHES, [], [], [], [], [], [], {"D1": None})
+    assert (
+        dict(data_notes(context, MATCHES))["EventHub D1"] == "dönem sonuna kadar main'de commit yok"
+    )

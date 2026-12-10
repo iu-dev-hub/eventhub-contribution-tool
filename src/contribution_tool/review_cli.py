@@ -60,6 +60,7 @@ from contribution_tool.review.report import (
     write_reports,
 )
 from contribution_tool.review.vote import VOTERS, Judge, majority, run_models
+from contribution_tool.snapshot import snapshots
 from contribution_tool.students import load_students
 
 MIN_VOTERS = 3  # with two models, every disagreement would be "uncertain"
@@ -166,6 +167,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"strict, fair or lenient (default {DEFAULT_POLICY}); see docs/requirements.md",
     )
     grade.add_argument("--adjustments", type=Path, help="instructor adjustments CSV")
+    grade.add_argument(
+        "--eventhub",
+        type=Path,
+        help="local clone of the EventHub repository, for code and rule coverage (REQ-8.15)",
+    )
+    grade.add_argument(
+        "--eventhub-python",
+        help="Python with EventHub's requirements (default: the clone's .venv, else this one)",
+    )
     grade.add_argument(
         "--excel", type=Path, default=DEFAULT_GRADES, help=f"default: {DEFAULT_GRADES}"
     )
@@ -316,7 +326,8 @@ def _grade(args: argparse.Namespace) -> None:
     assessments = _assessments(
         term_github.evidence + term_taiga.evidence, load_cards(), models, name
     )
-    team_data = _team_context(sources, student_lists[0], term_github, term_taiga)
+    measured = snapshots(args.eventhub, periods, args.eventhub_python)
+    team_data = _team_context(sources, student_lists[0], term_github, term_taiga, measured)
     results = []
     for period, students in zip(periods, student_lists, strict=True):
         github, taiga = count_sources(sources, period.start, period.end)
@@ -332,7 +343,7 @@ def _grade(args: argparse.Namespace) -> None:
     print(f"Saved: {write_overall_excel(overall, args.excel)}", file=sys.stderr)
 
 
-def _team_context(sources, students, term_github, term_taiga):
+def _team_context(sources, students, term_github, term_taiga, measured):
     """Team data for the role outcome grades (REQ-8.12) and its notes (REQ-8.16)."""
     matches = match_students(students, term_github.users, term_github.emails, term_taiga.users)
     stories, _, issues = sources.exports or ([], [], [])
@@ -343,6 +354,8 @@ def _team_context(sources, students, term_github, term_taiga):
         issues,
         sources.issue_histories,
         sources.discussions,
+        sources.pull_requests,
+        measured,
     )
     return context, data_notes(context, matches)
 

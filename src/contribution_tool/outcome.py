@@ -2,13 +2,14 @@
 
 Every record is linked to a team (REQ-8.12), each metric of a role is measured per team
 and period, compared with the median of the teams, and the mean of the metrics becomes
-the outcome grade of the student in that role and team (REQ-8.13, REQ-8.14). This module
-covers the Product Owner and the Scrum Master; tester and developer metrics need the
-code coverage of REQ-8.15 and come later.
+the outcome grade of the student in that role and team (REQ-8.13, REQ-8.14). Code
+coverage and business rule coverage come from the EventHub repository at the end of
+each period (REQ-8.15, snapshot.py).
 """
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from contribution_tool.dates import parse_date
 from contribution_tool.matching import MatchResult, normalize_name
 from contribution_tool.periods import RolePeriod
 from contribution_tool.scoring import canonical_role
+from contribution_tool.snapshot import Snapshot
 from contribution_tool.taiga_history import DONE_STATUSES
 
 Row = Mapping[str, str]
@@ -38,6 +40,17 @@ READY = frozenset({"hazir", "ready"})
 IN_PROGRESS = frozenset({"yapiliyor", "in progress"})
 TESTING = frozenset({"testte", "ready for test", "in test", "test"})
 DONE = DONE_STATUSES
+TG_REF = re.compile(r"\bTG[-_ ]?(\d+)", re.IGNORECASE)
+HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+TEST_SECTION = re.compile(r"^#+.*(tested|test edildi)", re.IGNORECASE | re.MULTILINE)
+MANUAL = re.compile(
+    r"manuel|manual|elle|keşif|kesif|exploratory|cihaz|telefon|emülatör|emulator|apk|flet run",
+    re.IGNORECASE,
+)
+RESULT = re.compile(
+    r"geçti|gecti|başarılı|basarili|passed|çalıştı|calisti|doğrulandı|dogrulandi|✅|✔",
+    re.IGNORECASE,
+)
 ARCHIVED = frozenset({"archived", "arsiv", "arsivlendi"})  # taken out of scope by the PO
 
 
@@ -72,6 +85,23 @@ class Item:
 
 
 @dataclass(frozen=True)
+class Pull:
+    """A pull request with the team and stories it belongs to (REQ-8.12)."""
+
+    number: int
+    team: str
+    refs: tuple[str, ...]  # Taiga refs from TG-<n> in the title or branch
+    created: date | None
+    merged: date | None
+    tests_changed: bool
+    manual_test: bool  # "How was it tested?" describes a manual test with its result
+
+    @property
+    def tested(self) -> bool:
+        return self.tests_changed or self.manual_test
+
+
+@dataclass(frozen=True)
 class Context:
     """Whole-term data the metrics read; built once per run."""
 
@@ -81,6 +111,8 @@ class Context:
     daily: Mapping[str, list[tuple[date, str]]]  # team -> (day, GitHub login) of each post
     members: Mapping[str, frozenset[str]]  # team -> GitHub logins of its students
     statuses: Counter  # every status name seen, for the data sheet
+    pulls: tuple[Pull, ...] = ()
+    snapshots: Mapping[str, Snapshot | None] = field(default_factory=dict)  # period name ->
 
 
 @dataclass(frozen=True)
@@ -175,6 +207,53 @@ def daily_posts(discussions: Iterable[Mapping[str, Any]], teams: Sequence[str]) 
     return posts
 
 
+def manual_test(body: str) -> bool:
+    """True when the PR's test section describes a manual test together with its result."""
+    text = HTML_COMMENT.sub("", body or "")
+    heading = TEST_SECTION.search(text)
+    if heading is None:
+        return False
+    section = text[heading.end() :]
+    following = re.search(r"^#+ ", section, re.MULTILINE)
+    section = section[: following.start()] if following else section
+    return bool(MANUAL.search(section) and RESULT.search(section))
+
+
+def is_test_file(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("tests/") or "/tests/" in path or name.startswith("test_")
+
+
+def link_pulls(
+    pulls: Iterable[Mapping[str, Any]],
+    stories: Sequence[Item],
+    team_of_github: Mapping[str, str],
+) -> tuple[Pull, ...]:
+    """Pull requests with their team: the story of a TG number, else the author's team."""
+    team_of_ref = {story.ref: story.team for story in stories if story.team}
+    found = []
+    for pr in pulls:
+        text = f"{pr.get('title', '')} {pr.get('headRefName', '')}"
+        refs = tuple(dict.fromkeys(TG_REF.findall(text)))
+        team = next((team_of_ref[r] for r in refs if r in team_of_ref), "")
+        if not team:
+            author = ((pr.get("author") or {}).get("login") or "").lower()
+            team = team_of_github.get(author, "")
+        paths = [f.get("path", "") for f in (pr.get("files") or {}).get("nodes", [])]
+        found.append(
+            Pull(
+                number=pr.get("number", 0),
+                team=team,
+                refs=refs,
+                created=parse_date(pr.get("createdAt")),
+                merged=parse_date(pr.get("mergedAt")),
+                tests_changed=any(is_test_file(path) for path in paths),
+                manual_test=manual_test(pr.get("body") or ""),
+            )
+        )
+    return tuple(found)
+
+
 def build_context(
     matches: Sequence[MatchResult],
     stories: Sequence[Row],
@@ -182,10 +261,13 @@ def build_context(
     issues: Sequence[Row],
     issue_histories: Sequence[History] | None,
     discussions: Iterable[Mapping[str, Any]],
+    pulls: Iterable[Mapping[str, Any]] = (),
+    snapshots: Mapping[str, Snapshot | None] | None = None,
 ) -> Context:
     """matches: students linked with the whole term; their team comes from the list."""
     teams = tuple(sorted({m.student.team for m in matches if m.student.team}))
     team_of_taiga = {a: m.student.team for m in matches if m.student.team for a in m.taiga}
+    team_of_github = {a: m.student.team for m in matches if m.student.team for a in m.github}
     members: dict[str, set[str]] = defaultdict(set)
     for match in matches:
         if match.student.team:
@@ -205,6 +287,8 @@ def build_context(
         daily=daily_posts(discussions, teams),
         members={team: frozenset(logins) for team, logins in members.items()},
         statuses=statuses,
+        pulls=link_pulls(pulls, story_items, team_of_github),
+        snapshots=dict(snapshots or {}),
     )
 
 
@@ -360,6 +444,65 @@ def daily_meeting(
     return met / (len(members) * len(weeks))
 
 
+def _pulls_of(context: Context, ref: str) -> list[Pull]:
+    return [pull for pull in context.pulls if ref in pull.refs]
+
+
+def tested_stories(
+    context: Context, team: str, period: RolePeriod, owners: frozenset[str]
+) -> float | None:
+    """Share of stories done in the period with a PR that changed tests or tested by hand."""
+    done = [s for s in _team_stories(context, team) if _done_in(s, period)]
+    tested = sum(1 for s in done if any(p.tested for p in _pulls_of(context, s.ref)))
+    return _share(tested, len(done))
+
+
+def rules_tested(
+    context: Context, team: str, period: RolePeriod, owners: frozenset[str]
+) -> float | None:
+    snapshot = context.snapshots.get(period.name)
+    return snapshot.rule_coverage(team) if snapshot else None
+
+
+def code_coverage(
+    context: Context, team: str, period: RolePeriod, owners: frozenset[str]
+) -> float | None:
+    snapshot = context.snapshots.get(period.name)
+    return snapshot.coverage(team) if snapshot else None
+
+
+def done_with_pull(
+    context: Context, team: str, period: RolePeriod, owners: frozenset[str]
+) -> float | None:
+    done = [s for s in _team_stories(context, team) if _done_in(s, period)]
+    merged = sum(1 for s in done if any(p.merged for p in _pulls_of(context, s.ref)))
+    return _share(merged, len(done))
+
+
+def rework(context: Context, team: str, period: RolePeriod, owners: frozenset[str]) -> float | None:
+    """Share of stories sent to testing in the period that came back to work."""
+    tested = returned = 0
+    for story in _team_stories(context, team):
+        if not any(c.new in TESTING and _in(c.day, period) for c in story.changes):
+            continue
+        tested += 1
+        returned += any(
+            c.old in TESTING and c.new in IN_PROGRESS and _in(c.day, period) for c in story.changes
+        )
+    return _share(returned, tested)
+
+
+def pull_days(
+    context: Context, team: str, period: RolePeriod, owners: frozenset[str]
+) -> float | None:
+    days = [
+        (p.merged - p.created).days
+        for p in context.pulls
+        if p.team == team and p.created and _in(p.merged, period)
+    ]
+    return _median(days)
+
+
 def _points(row: Row) -> float:
     try:
         return float((row.get("total-points") or "0").replace(",", "."))
@@ -398,7 +541,19 @@ METRICS: dict[str, tuple[Metric, ...]] = {
         Metric("sm.points_entered", "Puanı girilen", True, points_entered),
         Metric("sm.daily_meeting", "Günlüğe haftada 2 yazı", True, daily_meeting),
     ),
+    "Testçi": (
+        Metric("test.stories", "Testi olan hikâye", True, tested_stories),
+        Metric("test.rules", "Testte geçen iş kuralı", True, rules_tested),
+    ),
 }
+DEVELOPER_METRICS = (
+    Metric("dev.coverage", "Kod kapsaması", True, code_coverage),
+    Metric("dev.with_pull", "Birleşmiş PR'ı olan", True, done_with_pull),
+    Metric("dev.rework", "Testten geri dönen", False, rework),
+    Metric("dev.pull_days", "PR süresi (gün)", False, pull_days),
+)
+METRICS["Back"] = DEVELOPER_METRICS
+METRICS["Front"] = DEVELOPER_METRICS
 
 
 # --- Scores and grades (REQ-8.14) ---
@@ -487,6 +642,17 @@ def data_notes(context: Context, matches: Sequence[MatchResult]) -> list[tuple[s
     orphan_issues = [i.ref for i in context.issues if not i.team]
     if orphan_issues:
         notes.append(("Ekipsiz hata kaydı", ", ".join(f"#{ref}" for ref in orphan_issues)))
+    orphan_pulls = [p.number for p in context.pulls if not p.team]
+    if orphan_pulls:
+        notes.append(("Ekipsiz PR", ", ".join(f"#{n}" for n in orphan_pulls)))
+    if not context.snapshots:
+        notes.append(("EventHub kopyası", "verilmedi (--eventhub): kapsama ölçütleri dışarıda"))
+    for name, snapshot in context.snapshots.items():
+        if snapshot is None:
+            notes.append((f"EventHub {name}", "dönem sonuna kadar main'de commit yok"))
+        else:
+            failed = f", başarısız test {snapshot.failed}" if snapshot.failed else ""
+            notes.append((f"EventHub {name}", f"commit {snapshot.commit[:8]}{failed}"))
     missing = [t for t in context.teams if t not in context.daily]
     if missing:
         notes.append(("Günlük başlığı olmayan ekip", ", ".join(missing) + " (ölçüt dışarıda)"))

@@ -22,7 +22,8 @@ query($owner: String!, $name: String!, $cursor: String) {
     pullRequests(first: 50, after: $cursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title body url createdAt mergedAt author { login }
+        number title body url createdAt mergedAt author { login } headRefName
+        files(first: 100) { nodes { path } }
         reviews(first: 100) {
           nodes {
             author { login } submittedAt body

@@ -208,7 +208,7 @@ are reused.
 | Periods | equal weight | equal weight | best period 60% |
 
 With a `takim` column in the student list (`accounts`, `events`, `tickets`, `payments`,
-`mobile`; the same in every period), Product Owners and Scrum Masters also get a role
+`mobile`; the same in every period), every role except "Diğer" also gets a role
 outcome grade: what their team achieved in the areas they are accountable for, compared
 with the median of the teams. Stories are linked to a team by their `team-<name>` tag,
 otherwise by the team of the student who wrote them; the daily meeting by the team name
@@ -218,6 +218,23 @@ in the title of the "Günlük" thread.
 |---|---|
 | PO | stories accepted; done moves made by the PO; days from Testte to Bitti; stories that were Hazır before Yapılıyor; stories with team tag and epic; issues left "Yeni" over 7 days |
 | SM | sprint stories done by the sprint end; days from Yapılıyor to Bitti; sprint stories with points; members with two daily posts a week |
+| Testçi | done stories with a PR that changed tests or describes a manual test with its result; the team's business rules (BR) mentioned in a test |
+| Back, Front | code coverage of the team's CODEOWNERS files; done stories with a merged PR; stories sent back from testing; days from PR opened to merged |
+
+Code and rule coverage need a local clone of EventHub with its requirements installed
+(its own `.venv` is used if it has one):
+
+```bash
+contribution-review grade --students data/ogrenciler.csv --taiga-online \
+  --eventhub ~/gits/eventhub
+```
+
+For each period the last `main` commit up to the period's last day is exported to a
+temporary folder (the clone is not changed), the unit and integration tests run there
+with coverage, and the result is saved in `data/cache/eventhub/<commit>.json`. A failing
+test does not stop the measure; the number of failing tests is shown on the
+"Ekip verisi" sheet. Flet screens are tested by hand and are left out, as HTML
+templates are. Without `--eventhub` these two metrics are left out.
 
 A metric that cannot be measured for a team (e.g. no daily thread) is left out, not
 counted as 0. The "<period> sonuç" sheets show every value and score, and the

@@ -505,7 +505,9 @@ def test_grade_command_adds_outcome_grades_with_a_team_column(grade_files, tmp_p
         (row[0], row[1]): row[2 + 2 * len(METRICS[row[0]])] for row in rows if row[0] in METRICS
     }
     # without Taiga only the daily meeting can be measured: events has a thread, tickets not
-    assert grades == {
+    assert {
+        key: grade for key, grade in grades.items() if key[0] in ("Product Owner", "Scrum Master")
+    } == {
         ("Product Owner", "events"): None,
         ("Product Owner", "tickets"): None,
         ("Scrum Master", "events"): 100,
