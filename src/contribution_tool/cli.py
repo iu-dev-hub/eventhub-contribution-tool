@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import functools
 import sys
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -42,8 +43,11 @@ def taiga_links_file() -> Path:
     return default_token_file().parent / "taiga-links.toml"
 
 
-def add_source_arguments(parser: argparse.ArgumentParser) -> None:
-    """Where the contributions come from; shared with contribution-review."""
+def add_source_arguments(parser: argparse.ArgumentParser, dates: bool = True) -> None:
+    """Where the contributions come from; shared with contribution-review.
+
+    dates=False leaves out --start and --end, for commands that take the role periods.
+    """
     taiga = parser.add_mutually_exclusive_group()
     taiga.add_argument("--taiga", type=Path, help=f"folder with {', '.join(TAIGA_FILES)}")
     taiga.add_argument(
@@ -52,8 +56,9 @@ def add_source_arguments(parser: argparse.ArgumentParser) -> None:
         help="download the Taiga exports from the links in the config folder",
     )
     parser.add_argument("--repo", default=DEFAULT_REPO, help=f"default: {DEFAULT_REPO}")
-    parser.add_argument("--start", type=date.fromisoformat, help="first day, YYYY-MM-DD")
-    parser.add_argument("--end", type=date.fromisoformat, help="last day, YYYY-MM-DD")
+    if dates:
+        parser.add_argument("--start", type=date.fromisoformat, help="first day, YYYY-MM-DD")
+        parser.add_argument("--end", type=date.fromisoformat, help="last day, YYYY-MM-DD")
     parser.add_argument(
         "--no-taiga-history",
         action="store_true",
@@ -92,25 +97,53 @@ def run(args: argparse.Namespace) -> Report:
     return build_report(students, github, taiga, args.factor, adjustments)
 
 
+@dataclass(frozen=True)
+class Sources:
+    """Everything downloaded once; count_sources counts it for one date range."""
+
+    pull_requests: list
+    discussions: list
+    exports: list[list[dict[str, str]]] | None = None
+    story_histories: list | None = None
+    other_histories: list | None = None
+
+
 def collect(args: argparse.Namespace) -> tuple[GitHubData, TaigaData]:
-    """Download the contributions from Taiga and GitHub."""
-    taiga = TaigaData()
+    """Download the contributions from Taiga and GitHub and count them."""
+    return count_sources(download(args), args.start, args.end)
+
+
+def download(args: argparse.Namespace) -> Sources:
+    """Download from Taiga (when asked) and GitHub, without counting anything yet."""
     exports = None
     if args.taiga:
         exports = _load_taiga_exports(args.taiga)
     elif args.taiga_online:
         exports = load_exports_from_config(taiga_links_file())
-    if exports:
-        stories, tasks, issues = exports
-        taiga = collect_taiga(stories, tasks, issues, args.start, args.end)
-        if not args.no_taiga_history:
-            history = _taiga_history(stories, tasks, issues, args.start, args.end)
-            taiga = merge_taiga(taiga, history)
+    story_histories = other_histories = None
+    if exports and not args.no_taiga_history:
+        story_histories, other_histories = _taiga_histories(*exports)
 
     send = graphql_request(get_token())
     pull_requests = fetch_pull_requests(args.repo, send)
     discussions = fetch_discussions(args.repo, send)
-    github = collect_github(pull_requests, discussions, args.start, args.end)
+    return Sources(pull_requests, discussions, exports, story_histories, other_histories)
+
+
+def count_sources(
+    sources: Sources, start: date | None, end: date | None
+) -> tuple[GitHubData, TaigaData]:
+    """Count the downloaded contributions inside one date range."""
+    taiga = TaigaData()
+    if sources.exports:
+        stories, tasks, issues = sources.exports
+        taiga = collect_taiga(stories, tasks, issues, start, end)
+        if sources.story_histories is not None:
+            history = collect_history(
+                sources.story_histories, sources.other_histories or [], start, end
+            )
+            taiga = merge_taiga(taiga, history)
+    github = collect_github(sources.pull_requests, sources.discussions, start, end)
     return github, taiga
 
 
@@ -122,14 +155,12 @@ def _load_taiga_exports(folder: Path) -> list[list[dict[str, str]]]:
     return [load_csv(path) for path in paths]
 
 
-def _taiga_history(
+def _taiga_histories(
     stories: list[dict[str, str]],
     tasks: list[dict[str, str]],
     issues: list[dict[str, str]],
-    start: date | None,
-    end: date | None,
-) -> TaigaData:
-    """Count work from the change history (REQ-1.7 to REQ-1.10).
+) -> tuple[list, list]:
+    """Change histories for counting work (REQ-1.7 to REQ-1.10).
 
     Histories of unchanged items are read from the saved copy; Taiga is logged in to only
     when something must be downloaded.
@@ -145,7 +176,7 @@ def _taiga_history(
         f"Taiga history: {cache.downloaded} downloaded, {cache.reused} from the saved copy",
         file=sys.stderr,
     )
-    return collect_history(story_histories, other_histories, start, end)
+    return story_histories, other_histories
 
 
 def format_report(report: Report) -> str:

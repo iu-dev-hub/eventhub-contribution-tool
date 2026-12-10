@@ -240,12 +240,14 @@ değiştirmez.
 | | `strict` | `fair` | `lenient` |
 |---|---|---|---|
 | Rol hedef katsayısı | 1,2 | 1,0 | 0,8 |
-| Nicel / nitel ağırlık | %50 / %50 | %60 / %40 | %70 / %30 |
+| Nicel / nitel ağırlık (sonuç bileşeni olmayan roller) | %50 / %50 | %60 / %40 | %70 / %30 |
+| Nicel / nitel / sonuç ağırlık (REQ-8.13) | %35 / %35 / %30 | %45 / %30 / %25 | %56 / %24 / %20 |
 | Belirsiz madde (REQ-7.11) | karşılanmadı sayılır | orana girmez | orana girmez |
 | İçeriksiz katkı | sayılmaz | sayılmaz | sayılır, uyarı verilir |
 | Dönemlerin birleştirilmesi | eşit ağırlık | eşit ağırlık | yüksek dönem 0,6, diğerleri eşit |
 
-**REQ-8.7** Dönem notu, nicel ve nitel notun politikadaki ağırlıklarla toplamıdır.
+**REQ-8.7** Dönem notu, nicel, nitel ve varsa rol sonuç notunun (REQ-8.13)
+politikadaki ağırlıklarla toplamıdır.
 Proje notu, dönem notlarının politikaya göre birleştirilmesidir. Düzeltmeler (REQ-3.11)
 proje notuna uygulanır. Notlar en yakın tam sayıya yuvarlanır ve 0 ile 100 arasında
 kalır.
@@ -262,12 +264,74 @@ kullanılan ayarlar (politika, ağırlıklar, modeller, oylama durumu) bulunur.
 `--period` ile yalnızca bir dönem raporlanabilir.
 
 **REQ-8.10** Her öğrencinin raporuna (REQ-7.9) bir "Proje notu" bölümü eklenir:
-dönem bazında rol, nicel not, nitel not ve dönem notu; kullanılan ağırlıklarla
+dönem bazında rol, nicel not, nitel not, varsa rol sonuç notu ve ölçütleri, dönem
+notu; kullanılan ağırlıklarla
 hesaplama formülü; varsa düzeltmenin değeri; içeriksiz sayılan katkıların bağlantılı
 listesi ve `--appeal-until` ile verilen itiraz için son gün. Bölüm başka hiçbir
 öğrencinin değerini içermez. Rolünde üçten az öğrenci olan dönem için medyan
 karşılaştırma cümlesi yazılmaz. REQ-8.5 uyarıları öğrenciye "uyarı" olarak değil,
 gelişim önerisi olarak yazılır.
+
+**REQ-8.11** Öğrenci listesinde, dönem boyunca değişmeyen bir `takim` sütunu bulunur.
+Değerler `accounts`, `events`, `tickets`, `payments` ve `mobile`'dır. Ekip sayısı ve
+adları bu sütundaki değerlerden okunur.
+
+**REQ-8.12** Her kayıt bir ekibe şöyle bağlanır:
+
+- Taiga hikâyesi: `team-<ekip>` etiketiyle; etiket yoksa hikâyeyi yazan öğrencinin
+  ekibiyle. İkisi de yoksa ekipsiz sayılır ve öğretim üyesine listelenir.
+- Taiga görevi: bağlı olduğu hikâyenin ekibiyle; hata kaydı: etiketiyle, yoksa yazanın
+  ekibiyle.
+- PR: başlığındaki veya dalındaki TG numarasının hikâyesiyle; yoksa açanın ekibiyle.
+- Günlük toplantı: Discussions'ta "Günlük" kategorisinde, başlığında `team-<ekip>`
+  geçen başlıkla.
+- Kod ve testler: `.github/CODEOWNERS` dosyasındaki ekip sahipliğiyle.
+
+**REQ-8.13** Product Owner, Scrum Master, Testçi, Back ve Front için, her dönemde
+ekibin sonucunu ölçen bir rol sonuç notu hesaplanır ve o dönem o rolde olan öğrenciye
+yazılır. Ölçütler, rolün sorumlu olduğu ve kendi kontrolünde olan sonuçlardır:
+
+| Rol | Ölçüt | Daha iyi | Dayanak |
+|---|---|---|---|
+| PO | Dönemde kabul edilen (Bitti'ye geçen) hikâye sayısı | yüksek | Scrum Rehberi: değeri en üst düzeye çıkarma |
+| PO | Bitti geçişlerinden PO'nun yaptıklarının oranı | yüksek | Scrum Rehberi: işi PO kabul eder |
+| PO | Testte'den Bitti'ye geçen günlerin medyanı | düşük | Akış ölçütleri (kabul bekleme süresi) |
+| PO | Yapılıyor'a geçmeden önce Hazır'dan geçen hikâyelerin oranı | yüksek | Hazır Tanımı, backlog iyileştirme |
+| PO | Ekip etiketi ve epic bağlantısı olan hikâyelerin oranı | yüksek | Scrum Rehberi: backlog şeffaflığı |
+| PO | 7 günden uzun süre "Yeni" durumunda kalan hata kayıtlarının oranı | düşük | Hata yönetimi (hata yaşlanması) |
+| SM | Sprinte alınan hikâyelerin sprint bitişine kadar Bitti olma oranı | yüksek | Sprint hedefi, taahhüt güvenilirliği |
+| SM | Yapılıyor'dan Bitti'ye geçen günlerin medyanı | düşük | Akış ölçütleri (döngü süresi) |
+| SM | Sprinte alınan hikâyelerden puanı girilenlerin oranı | yüksek | Sprint planlama, burndown |
+| SM | Ekip üyelerinin haftada en az iki günlük toplantı yazısı yazdığı haftaların oranı | yüksek | CONTRIBUTING §8 |
+| Testçi | Dönemde Bitti olan hikâyelerden testi olanların oranı | yüksek | ISTQB: test esasının kapsanması |
+| Testçi | Ekibin iş kurallarından (BR) en az bir testte geçenlerin oranı | yüksek | ISTQB: gereksinim izlenebilirliği |
+| Back, Front | Ekibin CODEOWNERS kodundaki satır ve dal kapsaması | yüksek | CI kalite kapısı (%70) |
+| Back, Front | Dönemde Bitti olan hikâyelerden birleşmiş bir PR'ı olanların oranı | yüksek | Bitti Tanımı |
+| Back, Front | Testte'den Yapılıyor'a geri dönen hikâyelerin oranı | düşük | Yeniden çalışma (rework) |
+| Back, Front | PR'ın açılmasından birleşmesine kadar geçen günlerin medyanı | düşük | Akış ölçütleri |
+
+Bir hikâyenin testi olması: bağlı bir PR'da test dosyası değişmiş olması veya PR'ın
+"How was it tested?" bölümünde sonucuyla birlikte bir manuel test anlatılması. Bu kural
+otomatik ve manuel test yapan bütün ekiplere aynı biçimde uygulanır.
+
+**REQ-8.14** Her ölçüt, ekiplerin o dönemdeki değerlerinin medyanıyla karşılaştırılır:
+"yüksek daha iyi" ölçütlerde değer / (medyan × hedef katsayısı), "düşük daha iyi"
+ölçütlerde medyan / (değer × hedef katsayısı); değer 0 ise 1,5. Tek bir ölçüt en fazla 1,5 sayılır. Rol
+sonuç notu, ölçütlerin ortalamasının 100 ile çarpımıdır; 100'ü geçmez. Bir ekip için
+hesaplanamayan ölçüt (ör. verisi olmayan) o ekipte 0 sayılmaz, ortalamadan çıkarılır.
+Bütün ekiplerde medyanı 0 olan veya hiçbir ekipte hesaplanamayan ölçüt dışarıda kalır.
+Ekibin hiç ölçütü hesaplanamıyorsa, ya da öğrencinin rolü sonuç bileşeni olmayan bir
+rolse, dönem notu nicel ve nitel ağırlıklarla hesaplanır.
+
+**REQ-8.15** Kod kapsaması (REQ-8.13), EventHub deposunun dönemin son gününe kadarki son
+`main` commit'inde birim ve entegrasyon testleri yerelde çalıştırılarak ölçülür. CI'ın
+ölçmediği `mobile_client/` de ölçülür. Sonuç commit numarasıyla saklanır; aynı commit
+yeniden ölçülmez.
+
+**REQ-8.16** Araç öğretim üyesine ekip verisinin durumunu ayrı bir sayfada gösterir:
+ekipsiz kayıtlar, ekip etiketi olmayan hikâye oranı, günlük toplantı başlığı olmayan
+ekipler ve her ölçütün ekip bazında değeri. Rol sonuç notunda kullanılan her değer bu
+sayfadan kontrol edilebilir.
 
 ## Kapsam dışı (v1)
 

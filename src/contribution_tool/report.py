@@ -59,9 +59,15 @@ def build_report(
     taiga: TaigaData,
     factor: float = DEFAULT_TARGET_FACTOR,
     adjustments: Iterable[Adjustment] = (),
+    match_with: tuple[GitHubData, TaigaData] | None = None,
 ) -> Report:
-    """Match students, add up their counts, and grade them within their role."""
-    matches = match_students(students, github.users, github.emails, taiga.users)
+    """Match students, add up their counts, and grade them within their role.
+
+    match_with: data used only to link students to accounts, e.g. the whole term, so a
+    student without work in one role period gets 0 instead of "not matched" (REQ-8.2).
+    """
+    link_github, link_taiga = match_with or (github, taiga)
+    matches = match_students(students, link_github.users, link_github.emails, link_taiga.users)
 
     rows = []
     for match in matches:
@@ -80,7 +86,7 @@ def build_report(
             scores_by_role[role].append(student_score)
     targets = {role: role_target(scores, factor) for role, scores in scores_by_role.items()}
 
-    points, reasons = _collect_adjustments(adjustments, [m.student.name for m in matches])
+    points, reasons = collect_adjustments(adjustments, [m.student.name for m in matches])
 
     results = [
         StudentResult(
@@ -104,7 +110,7 @@ def build_report(
     ]
     # A student linked to only one source gets an incomplete score (REQ-2.4).
     # Taiga is only checked when Taiga data was given.
-    checked = {"GitHub"} | ({"Taiga"} if taiga.users else set())
+    checked = {"GitHub"} | ({"Taiga"} if link_taiga.users else set())
     for match in matches:
         missing = [source for source in match.missing if source in checked]
         if not match.unmatched and missing:
@@ -134,7 +140,7 @@ def build_report(
     )
 
 
-def _collect_adjustments(
+def collect_adjustments(
     adjustments: Iterable[Adjustment], names: list[str]
 ) -> tuple[dict[str, int], dict[str, list[str]]]:
     """Add up adjustments per student; an unknown name stops the tool (REQ-3.11)."""

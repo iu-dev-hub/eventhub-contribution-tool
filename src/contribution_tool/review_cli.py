@@ -1,4 +1,4 @@
-"""Command line for the qualitative review (REQ-7)."""
+"""Command line for the qualitative review (REQ-7) and the overall grade (REQ-8)."""
 
 from __future__ import annotations
 
@@ -7,21 +7,34 @@ import getpass
 import sys
 from pathlib import Path
 
+from contribution_tool.adjustments import load_adjustments
 from contribution_tool.cards import load_cards
-from contribution_tool.cli import add_source_arguments, check_dates, collect
+from contribution_tool.cli import (
+    add_source_arguments,
+    check_dates,
+    collect,
+    count_sources,
+    download,
+)
+from contribution_tool.excel import write_overall_excel
 from contribution_tool.matching import match_students, normalize_name
+from contribution_tool.overall import PeriodResult, combine, format_overall
+from contribution_tool.periods import load_periods, periods_file
+from contribution_tool.policy import DEFAULT_POLICY, POLICIES
+from contribution_tool.report import build_report
 from contribution_tool.review.agreement import (
     CANDIDATES,
     DEFAULT_DISAGREEMENTS,
     DEFAULT_RESULTS,
     DEFAULT_THRESHOLD,
+    best_method,
     calibrated,
     evidence_from_sheet,
     format_agreement,
     measure,
     save_results,
 )
-from contribution_tool.review.assess import ModelResponseError
+from contribution_tool.review.assess import Assessment, ModelResponseError
 from contribution_tool.review.cache import Cache, assess_cached
 from contribution_tool.review.calibration import (
     DEFAULT_SHEET,
@@ -38,6 +51,7 @@ from contribution_tool.review.mail import (
     plan_mail,
     send_all,
 )
+from contribution_tool.review.quality import quality_grades
 from contribution_tool.review.report import (
     DEFAULT_REPORT_DIR,
     SUMMARY_FILE,
@@ -48,6 +62,7 @@ from contribution_tool.review.vote import VOTERS, Judge, majority, run_models
 from contribution_tool.students import load_students
 
 MIN_VOTERS = 3  # with two models, every disagreement would be "uncertain"
+DEFAULT_GRADES = Path("data") / "proje-notlari.xlsx"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -134,6 +149,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     send.add_argument("--test-to", help="send the first report to this address instead")
     send.add_argument("--send", action="store_true", help="really send (default: only show)")
 
+    grade = commands.add_parser(
+        "grade", help="one project grade per student across the role periods (REQ-8)"
+    )
+    grade.add_argument("--students", required=True, type=Path, help="student list CSV")
+    add_source_arguments(grade, dates=False)
+    grade.add_argument(
+        "--periods", type=Path, help=f"role periods file (default: {periods_file()})"
+    )
+    grade.add_argument("--period", help="grade only this period, e.g. D2")
+    grade.add_argument(
+        "--policy",
+        choices=sorted(POLICIES),
+        default=DEFAULT_POLICY,
+        help=f"strict, fair or lenient (default {DEFAULT_POLICY}); see docs/requirements.md",
+    )
+    grade.add_argument("--adjustments", type=Path, help="instructor adjustments CSV")
+    grade.add_argument(
+        "--excel", type=Path, default=DEFAULT_GRADES, help=f"default: {DEFAULT_GRADES}"
+    )
+
     args = parser.parse_args(argv)
     if args.command in ("sheet", "assess", "report"):
         check_dates(commands.choices[args.command], args)
@@ -153,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
             _report(args)
         elif args.command == "send":
             _send(args)
+        elif args.command == "grade":
+            _grade(args)
         else:
             _calibrate(args)
     except (ValueError, RuntimeError, OSError) as error:
@@ -224,16 +261,7 @@ def _report(args: argparse.Namespace) -> None:
     github, taiga = collect(args)
     evidence = github.evidence + taiga.evidence
     cards = load_cards()
-    cache = Cache()
-    judges = {model: _judge(model, cache) for model in models}
-    run_models(evidence, cards, judges, _progress)  # new contributions only; the rest is saved
-    judge = judges[models[0]] if len(models) == 1 else majority(list(judges.values()), name)
-    assessments = {}
-    for item in evidence:
-        try:
-            assessments[item.item_id] = judge(item, cards[item.kind])
-        except ModelResponseError:
-            continue  # no model could answer: left out of the reports
+    assessments = _assessments(evidence, cards, models, name)
     method = models[0] if len(models) == 1 else f"{len(models)} modelin çoğunluk oyu"
     matches = match_students(students, github.users, github.emails, taiga.users)
     written = write_reports(
@@ -266,6 +294,64 @@ def _send(args: argparse.Namespace) -> None:
     sent, skipped = send_all(plan, config, password, log, test_to=args.test_to)
     target = f" to {args.test_to}" if args.test_to else ""
     print(f"Sent {len(sent)}{target}; {len(skipped)} unchanged, not sent again", file=sys.stderr)
+
+
+def _grade(args: argparse.Namespace) -> None:
+    """Grade each role period with its own dates and roles, then combine (REQ-8)."""
+    policy = POLICIES[args.policy]
+    periods = load_periods(args.periods or periods_file())
+    term = (periods[0].start, periods[-1].end)
+    if args.period:
+        periods = [p for p in periods if p.name.lower() == args.period.strip().lower()]
+        if not periods:
+            raise ValueError(f"Period '{args.period}' is not in the periods file")
+    # Every file and the calibration are checked before anything is downloaded
+    student_lists = [load_students(args.students, role_column=p.role_column) for p in periods]
+    adjustments = load_adjustments(args.adjustments) if args.adjustments else []
+    models, name, agreement = best_method(DEFAULT_RESULTS)
+
+    sources = download(args)
+    term_github, term_taiga = count_sources(sources, *term)  # links students to accounts
+    assessments = _assessments(
+        term_github.evidence + term_taiga.evidence, load_cards(), models, name
+    )
+    results = []
+    for period, students in zip(periods, student_lists, strict=True):
+        github, taiga = count_sources(sources, period.start, period.end)
+        report = build_report(
+            students, github, taiga, policy.factor, match_with=(term_github, term_taiga)
+        )
+        matches = match_students(students, term_github.users, term_github.emails, term_taiga.users)
+        quality = quality_grades(matches, github.evidence + taiga.evidence, assessments, policy)
+        results.append(PeriodResult(period, report, quality))
+    overall = combine(results, adjustments, policy, _method_text(models, agreement))
+    print(format_overall(overall))
+    print(f"Saved: {write_overall_excel(overall, args.excel)}", file=sys.stderr)
+
+
+def _method_text(models: list[str], agreement: float) -> str:
+    """Which model(s) answered, for the settings sheet (REQ-8.8)."""
+    rate = f"uyuşma %{round(agreement * 100)}"
+    if len(models) == 1:
+        return f"{models[0]} ({rate}); oylama yok"
+    return f"{len(models)} modelin çoğunluk oyu: {', '.join(models)} ({rate})"
+
+
+def _assessments(
+    evidence: list, cards: dict, models: list[str], name: str
+) -> dict[str, Assessment]:
+    """Saved answers for every contribution; new contributions are sent to the models."""
+    cache = Cache()
+    judges = {model: _judge(model, cache) for model in models}
+    run_models(evidence, cards, judges, _progress)  # new contributions only; the rest is saved
+    judge = judges[models[0]] if len(models) == 1 else majority(list(judges.values()), name)
+    assessments = {}
+    for item in evidence:
+        try:
+            assessments[item.item_id] = judge(item, cards[item.kind])
+        except ModelResponseError:
+            continue  # no model could answer: left out
+    return assessments
 
 
 def _progress(text: str) -> None:

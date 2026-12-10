@@ -166,6 +166,53 @@ Test Öğrenci Bir,+10,"Backlog was created by the Scrum Master, PO led the team
 Points must be whole numbers. Put a reason that contains a comma in quotes. The report
 shows each adjustment and its reason; the final grade stays between 0 and 100.
 
+### Overall grade across role periods
+
+Roles change at every role period. Write the periods next to the token, in
+`~/.config/contribution-tool/periods.toml` (Windows: `%APPDATA%\contribution-tool\`).
+Add or remove `[[period]]` blocks when the plan changes:
+
+```toml
+[[period]]
+name = "D1"
+start = 2026-09-29
+end = 2026-11-02
+role_column = "rol_d1"
+
+[[period]]
+name = "D2"
+start = 2026-11-03
+end = 2026-11-30
+role_column = "rol_d2"
+```
+
+```bash
+contribution-review grade --students data/ogrenciler.csv --taiga-online \
+  --adjustments data/duzeltmeler.csv
+```
+
+Everything is downloaded once and counted per period, each with its own role column.
+Each period gets a quantitative grade (as above) and a qualitative grade: how often the
+card items were met, compared with the role median. The local models must have passed
+calibration first; the vote is used if it passed, otherwise the best single model, and
+the settings sheet says which. New contributions are sent to the models, saved answers
+are reused.
+
+`--policy` decides how the grades are combined (default `fair`):
+
+| | `strict` | `fair` | `lenient` |
+|---|---|---|---|
+| Role target | median × 1.2 | median × 1.0 | median × 0.8 |
+| Quantitative / qualitative | 50 / 50 | 60 / 40 | 70 / 30 |
+| Items the models did not agree on | not met | left out | left out |
+| Periods | equal weight | equal weight | best period 60% |
+
+The first sheet of `data/proje-notlari.xlsx` ("Genel") shows each student's period
+grades and the project grade with the adjustment. Quantitative, guidance and
+qualitative details of each period, warnings and settings are on the following sheets.
+Use `--period D2` to grade one period only. A student is linked to accounts with the
+data of the whole term, so a period without any work gives 0, not "not matched".
+
 ### Reading the warnings
 
 | Warning | What to do |

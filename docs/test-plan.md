@@ -134,3 +134,10 @@ tarafından koşturulur. Kabul testi gerçek öğrenci verisi gerektirdiği içi
 | REQ-7.9 | Hata tahmini | `tests/test_review_report.py` |
 | REQ-7.10 | Denklik sınıfı, sınır değer, hata tahmini | `tests/test_review_calibration.py`, `tests/test_review_agreement.py`, `tests/test_review_report.py` |
 | REQ-7.12 | Durum geçişi, hata tahmini | `tests/test_review_mail.py` |
+| REQ-8.1 | Denklik sınıfı, sınır değer, hata tahmini | `tests/test_periods.py`, `tests/test_overall.py` |
+| REQ-8.2 | Denklik sınıfı, hata tahmini | `tests/test_overall.py` |
+| REQ-8.3 | Denklik sınıfı, sınır değer | `tests/test_review_quality.py` |
+| REQ-8.6 | Karar tablosu | `tests/test_policy.py`, `tests/test_overall.py` |
+| REQ-8.7 | Sınır değer | `tests/test_policy.py`, `tests/test_overall.py` |
+| REQ-8.8 | Karar tablosu, hata tahmini | `tests/test_review_agreement.py`, `tests/test_overall.py` |
+| REQ-8.9 | Denklik sınıfı | `tests/test_overall.py` |
