@@ -206,6 +206,69 @@ dosyası olacak biçimde gönderilebilir. `--send` verilmeden hiçbir şey gönd
 tek bir rapor öğretim üyesinin adresine deneme olarak gönderilebilir. Değişmeyen bir
 rapor ikinci kez gönderilmez. SMTP parolası saklanmaz.
 
+## 8. Genel değerlendirme
+
+**REQ-8.1** Rol dönemleri, repo dışındaki ayar klasöründe `periods.toml` dosyasında
+tanımlanır. Her dönemin bir adı, ilk günü, son günü ve öğrenci listesindeki rol sütunu
+vardır. Dönem sayısı en az birdir ve ayar dosyası düzenlenerek artırılıp azaltılabilir.
+İlk günü son gününden sonra olan, birbiriyle çakışan veya rol sütunu öğrenci listesinde
+bulunmayan dönemler kabul edilmez.
+
+**REQ-8.2** Her dönem için nicel not, o dönemin tarihleri ve rol sütunuyla REQ-3'teki
+gibi hesaplanır.
+
+**REQ-8.3** Her dönem için nitel not, öğrencinin o dönemdeki katkılarında kart
+maddelerinin karşılanma oranından hesaplanır. Oran, nicel puan gibi rol medyanıyla
+karşılaştırılır (REQ-3.3 ile REQ-3.5): medyandaki öğrenci 100 alır. İçerik kartı
+(REQ-8.4) bu orana girmez. O dönemde değerlendirilmiş katkısı olmayan öğrencinin
+nitel notu 0'dır.
+
+**REQ-8.4** Her katkı için içerik taşıyıp taşımadığı belirlenir. Yorumsuz onaylar,
+aynı öğrencinin daha önce yazdığı bir metnin aynısı ve 20 karakterden kısa metinler
+kodla "içeriksiz" sayılır. Diğer katkılar, tek maddelik içerik kartıyla
+(`cards/substance.toml`) REQ-7.3 ve REQ-7.11'deki gibi değerlendirilir. İçeriksiz
+katkılar, politikaya (REQ-8.6) göre nicel sayılardan düşülür.
+
+**REQ-8.5** Araç öğretim üyesi için şu uyarıları verir: bir dönemdeki katkıların
+yarısından fazlası dönemin son iki gününde yapılmışsa; nicel puanı rol medyanının
+üstünde olan bir öğrencinin nitel oranı rol medyanının altındaysa. Bu uyarılar notu
+değiştirmez.
+
+**REQ-8.6** Değerlendirme politikası komutta `--policy` ile seçilir; varsayılan
+`fair`'dir. Politikanın adı öğrenciye gösterilmez.
+
+| | `strict` | `fair` | `lenient` |
+|---|---|---|---|
+| Rol hedef katsayısı | 1,2 | 1,0 | 0,8 |
+| Nicel / nitel ağırlık | %50 / %50 | %60 / %40 | %70 / %30 |
+| Belirsiz madde (REQ-7.11) | karşılanmadı sayılır | orana girmez | orana girmez |
+| İçeriksiz katkı | sayılmaz | sayılmaz | sayılır, uyarı verilir |
+| Dönemlerin birleştirilmesi | eşit ağırlık | eşit ağırlık | yüksek dönem 0,6, diğerleri eşit |
+
+**REQ-8.7** Dönem notu, nicel ve nitel notun politikadaki ağırlıklarla toplamıdır.
+Proje notu, dönem notlarının politikaya göre birleştirilmesidir. Düzeltmeler (REQ-3.11)
+proje notuna uygulanır. Notlar en yakın tam sayıya yuvarlanır ve 0 ile 100 arasında
+kalır.
+
+**REQ-8.8** Nitel değerlendirmede, kalibrasyonda eşiği geçen en az üç model varsa
+çoğunluk oyu kullanılır (REQ-7.11). Yoksa eşiği geçen en yüksek uyuşmalı tek model
+kullanılır ve bu durum Ayarlar sayfasına "oylama yok" olarak yazılır. Eşiği geçen model
+yoksa not hesaplanmaz (REQ-7.10).
+
+**REQ-8.9** Sonuçlar tek bir Excel dosyasına yazılır. İlk sayfa "Genel"dir: her
+öğrenci için ad, dönem rolleri, dönem notları, proje notu ve kısa uyarılar. Sonraki
+sayfalarda her dönemin nicel ayrıntısı, nitel oranlar, içeriksiz katkılar, uyarılar ve
+kullanılan ayarlar (politika, ağırlıklar, modeller, oylama durumu) bulunur.
+`--period` ile yalnızca bir dönem raporlanabilir.
+
+**REQ-8.10** Her öğrencinin raporuna (REQ-7.9) bir "Proje notu" bölümü eklenir:
+dönem bazında rol, nicel not, nitel not ve dönem notu; kullanılan ağırlıklarla
+hesaplama formülü; varsa düzeltmenin değeri; içeriksiz sayılan katkıların bağlantılı
+listesi ve `--appeal-until` ile verilen itiraz için son gün. Bölüm başka hiçbir
+öğrencinin değerini içermez. Rolünde üçten az öğrenci olan dönem için medyan
+karşılaştırma cümlesi yazılmaz. REQ-8.5 uyarıları öğrenciye "uyarı" olarak değil,
+gelişim önerisi olarak yazılır.
+
 ## Kapsam dışı (v1)
 
 - **Ağırlıkların Excel'de değiştirilmesi** (eski REQ-3.1). Excel formülleri karmaşık ve
