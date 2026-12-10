@@ -13,6 +13,7 @@ from contribution_tool.cards import Card, CardItem
 from contribution_tool.evidence import Evidence
 from contribution_tool.review.agreement import (
     Agreement,
+    best_method,
     evidence_from_sheet,
     format_agreement,
     measure,
@@ -206,3 +207,46 @@ def test_calibrate_without_labels_stops_with_message(monkeypatch, capsys):
 def test_threshold_outside_zero_to_one_is_refused(threshold):
     with pytest.raises(SystemExit):
         review_cli.parse_args(["calibrate", "--threshold", threshold])
+
+
+# REQ-8.8 — Grades use the vote when one passed, otherwise the best single model
+
+
+def saved_results(tmp_path, models):
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps({"threshold": 0.8, "models": models}), encoding="utf-8")
+    return path
+
+
+def test_vote_that_passed_is_used_for_grades(tmp_path):
+    path = saved_results(
+        tmp_path,
+        {
+            "a": {"rate": 0.95, "passed": True},
+            "vote:a+b+c": {"rate": 0.86, "passed": True},
+        },
+    )
+    assert best_method(path) == (["a", "b", "c"], "vote:a+b+c", 0.86)
+
+
+def test_without_a_vote_the_best_single_model_is_used(tmp_path):
+    path = saved_results(
+        tmp_path,
+        {
+            "a": {"rate": 0.81, "passed": True},
+            "b": {"rate": 0.83, "passed": True},
+            "c": {"rate": 0.9, "passed": False},
+        },
+    )
+    assert best_method(path) == (["b"], "b", 0.83)
+
+
+def test_no_model_that_passed_means_no_grades(tmp_path):
+    path = saved_results(tmp_path, {"a": {"rate": 0.7, "passed": False}})
+    with pytest.raises(ValueError, match="REQ-8.8"):
+        best_method(path)
+
+
+def test_grades_without_calibration_say_what_to_run(tmp_path):
+    with pytest.raises(ValueError, match="calibrate --vote"):
+        best_method(tmp_path / "missing.json")
