@@ -247,6 +247,25 @@ qualitative details of each period, warnings and settings are on the following s
 Use `--period D2` to grade one period only. A student is linked to accounts with the
 data of the whole term, so a period without any work gives 0, not "not matched".
 
+### Sending the grades to the students
+
+```bash
+contribution-review grade --students data/ogrenciler.csv --taiga-online \
+  --eventhub ~/gits/eventhub --reports data/reports --appeal-until 2026-12-17
+contribution-review send --students data/ogrenciler.csv --test-to your-address
+contribution-review send --students data/ogrenciler.csv --send
+```
+
+With `--reports` each student's private report starts with a "Proje notu" section:
+their own grades per period, the formula with the weights, the adjustment (without its
+reason) and the last day for an appeal. No other student's value or median is shown;
+for a role with fewer than three students in a period even the comparison sentence is
+left out. Two patterns become tips for the student and warnings for the instructor
+(warning sheet, "bkz. Uyarılar" on the overall sheet); they do not change the grade:
+more than half of the period's contributions in its last two days, and a quantitative
+score above the role median with a qualitative rate below it. The policy's name is never
+written in a report.
+
 ### Reading the warnings
 
 | Warning | What to do |

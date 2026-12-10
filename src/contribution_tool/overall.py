@@ -27,6 +27,7 @@ class PeriodResult:
     report: Report  # quantitative
     quality: Mapping[str, QualityResult]  # student name -> qualitative
     outcome: PeriodOutcome = field(default_factory=PeriodOutcome)  # REQ-8.13
+    signals: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # REQ-8.5
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,8 @@ def combine(
                 reasons=tuple(reasons.get(key, [])),
                 warned=any(
                     warning.startswith(f"{name}:") for p in periods for warning in p.report.warnings
-                ),
+                )
+                or any(name in p.signals for p in periods),
             )
         )
     return Overall(list(periods), rows, policy, method, list(data))

@@ -515,3 +515,26 @@ def test_grade_command_adds_outcome_grades_with_a_team_column(grade_files, tmp_p
     }
     quality = list(book["D1 nitel"].iter_rows(min_row=4, values_only=True))
     assert quality[0][5] == 100  # the outcome grade of Test Öğrenci Bir (SM, events)
+
+
+# REQ-8.10 — Each student's report gets the project grade section
+
+
+def test_grade_command_writes_reports_with_the_grade(grade_files, tmp_path):
+    reports = tmp_path / "raporlar"
+    extra = ["--reports", str(reports), "--appeal-until", "2026-12-17"]
+    code, _ = run_grade(grade_files, tmp_path, *extra)
+    assert code == 0
+    second = (reports / "test-ogrenci-iki.md").read_text(encoding="utf-8")
+    assert "## Proje notu: 36 (ön değerlendirme)" in second
+    assert "| D1 | Back | 67 | 80 | - | 72 |" in second
+    assert "17 Aralık 2026" in second
+    assert "Test Öğrenci Bir" not in second
+    assert (reports / "test-ogrenci-bir.md").exists()
+    assert (reports / "_ogretim-uyesi-ozet.md").exists()
+
+
+def test_appeal_date_must_be_a_date(capsys):
+    with pytest.raises(SystemExit):
+        review_cli.parse_args(["grade", "--students", "x.csv", "--appeal-until", "17 Aralık"])
+    assert "--appeal-until" in capsys.readouterr().err
